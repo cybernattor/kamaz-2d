@@ -65,6 +65,8 @@ interface HUDProps {
   onToggleHeadlights: () => void;
   onToggleTurnSignal: (signal: 'left' | 'right' | 'hazard') => void;
   onToggleEnterExitVehicle: () => void;
+  /** On foot with a car in reach: otherwise the enter button is hidden. */
+  canEnterVehicle: boolean;
   multiplayerStatus: 'disconnected' | 'connecting' | 'connected';
   onlineCount: number;
   isTouchDevice: boolean;
@@ -139,6 +141,7 @@ export const HUD: React.FC<HUDProps> = ({
   onToggleHeadlights,
   onToggleTurnSignal,
   onToggleEnterExitVehicle,
+  canEnterVehicle,
   multiplayerStatus,
   onlineCount,
   isTouchDevice,
@@ -685,14 +688,16 @@ export const HUD: React.FC<HUDProps> = ({
 
         {/* Bottom-Right Driving Actions + Instrument Pod */}
         <div className="flex flex-col items-stretch gap-1.5 w-full sm:w-80 max-w-full">
-          <button
-            id="btn-enter-exit-vehicle"
-            onClick={onToggleEnterExitVehicle}
-            className="w-full min-h-10 flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-black font-bold px-3 py-1.5 rounded-xl shadow-xl transition-transform active:scale-95 cursor-pointer"
-          >
-            <Car className="w-4 h-4" />
-            <span className="font-mono text-xs">{inVehicle ? '[E] Выйти из авто' : '[E] Сесть в КАМАЗ / авто'}</span>
-          </button>
+          {(inVehicle || canEnterVehicle) && (
+            <button
+              id="btn-enter-exit-vehicle"
+              onClick={onToggleEnterExitVehicle}
+              className="self-end min-h-8 flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-black font-bold px-2.5 py-1 rounded-lg shadow-xl transition-transform active:scale-95 cursor-pointer"
+            >
+              <Car className="w-3.5 h-3.5" />
+              <span className="font-mono text-[11px]">{inVehicle ? '[E] Выйти' : '[E] Сесть'}</span>
+            </button>
+          )}
 
           <div
             id="hud-instrument-pod"

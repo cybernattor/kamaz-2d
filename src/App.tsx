@@ -33,6 +33,7 @@ import type { MenuTab } from './components/MenuTabBar';
 import type { FeedEvent } from './components/NetworkFeed';
 import { VirtualControls } from './components/VirtualControls';
 import { repairCost } from './game/repair';
+import { findEnterableVehicle } from './game/vehicleEntry';
 import { VEHICLE_CONFIGS } from './game/vehicleConfigs';
 import { resolveKeyboardPedals } from './game/vehicleDynamics';
 import { FixedStepAccumulator } from './game/fixedStep';
@@ -562,12 +563,12 @@ export default function App() {
 
   // Enter / Exit Vehicle Logic
   const toggleEnterExitVehicle = useCallback(() => {
-    sound.playDoor();
     const v = playerVehicleRef.current;
     const char = playerCharRef.current;
 
     if (inVehicleStateRef.current) {
       // Exit vehicle
+      sound.playDoor();
       char.x = v.x - Math.sin(v.angle) * 35;
       char.y = v.y + Math.cos(v.angle) * 35;
       char.angle = v.angle;
@@ -578,26 +579,16 @@ export default function App() {
       v.speed = 0;
       setInVehicle(false);
     } else {
-      // Check nearest vehicle (Player's car or any NPC car!)
-      const distToPlayerCar = Math.hypot(v.x - char.x, v.y - char.y);
-      if (distToPlayerCar < 90) {
-        char.inVehicleId = v.id;
-        setInVehicle(true);
-        return;
+      const target = findEnterableVehicle(char, v, trafficRef.current.npcVehicles);
+      if (!target) return;
+      sound.playDoor();
+      if (target !== v) {
+        // Commandeer NPC vehicle!
+        trafficRef.current.npcVehicles = trafficRef.current.npcVehicles.filter((vehicle) => vehicle.id !== target.id);
+        playerVehicleRef.current = { ...target, isPlayer: true };
       }
-
-      // Check NPC cars
-      for (const npc of trafficRef.current.npcVehicles) {
-        const d = Math.hypot(npc.x - char.x, npc.y - char.y);
-        if (d < 70) {
-          // Commandeer NPC vehicle!
-          trafficRef.current.npcVehicles = trafficRef.current.npcVehicles.filter((vehicle) => vehicle.id !== npc.id);
-          playerVehicleRef.current = { ...npc, isPlayer: true };
-          char.inVehicleId = npc.id;
-          setInVehicle(true);
-          break;
-        }
-      }
+      char.inVehicleId = target.id;
+      setInVehicle(true);
     }
   }, []);
 
@@ -1149,6 +1140,10 @@ export default function App() {
     steerAxisRef.current = value;
   };
 
+  // Re-read on every HUD tick: shows the enter button only next to a car.
+  const canEnterVehicle = !inVehicle
+    && findEnterableVehicle(playerCharRef.current, playerVehicleRef.current, trafficRef.current.npcVehicles) !== null;
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none">
       {/* GPU (Pixi/WebGL) Canvas — the sole renderer now that the Canvas 2D
@@ -1225,6 +1220,7 @@ export default function App() {
         onToggleHeadlights={cycleHeadlights}
         onToggleTurnSignal={toggleTurnSignal}
         onToggleEnterExitVehicle={toggleEnterExitVehicle}
+        canEnterVehicle={canEnterVehicle}
         multiplayerStatus={mpStatus}
         onlineCount={remotePlayers.length}
         isTouchDevice={isTouchDevice}
@@ -1255,6 +1251,7 @@ export default function App() {
           showPedals={isTouchDevice}
           inVehicle={inVehicle}
           onToggleEnterExit={toggleEnterExitVehicle}
+          canEnterVehicle={canEnterVehicle}
           settingsOpen={showControlSettings}
           onSettingsOpenChange={setShowControlSettings}
         />

@@ -19,6 +19,7 @@ interface VirtualControlsProps {
   showPedals: boolean;
   inVehicle: boolean;
   onToggleEnterExit: () => void;
+  canEnterVehicle: boolean;
   /** Layout settings panel; opened from the HUD menu. */
   settingsOpen: boolean;
   onSettingsOpenChange: (open: boolean) => void;
@@ -413,6 +414,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
   showPedals,
   inVehicle,
   onToggleEnterExit,
+  canEnterVehicle,
   settingsOpen,
   onSettingsOpenChange,
 }) => {
@@ -608,15 +610,15 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
 
             {/* Utility row */}
             <div className={`flex items-center gap-2 ${side}`}>
-              <button
+              {(inVehicle || canEnterVehicle) && <button
                 id="btn-enter-exit-vehicle"
                 onClick={onToggleEnterExit}
-                className="pointer-events-auto flex h-12 min-w-12 items-center justify-center gap-1 rounded-full bg-amber-500/90 px-3 text-black shadow-xl active:bg-amber-400"
+                className="pointer-events-auto flex h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-amber-500/90 px-3 text-black shadow-xl active:bg-amber-400"
                 aria-label={inVehicle ? 'Выйти из авто' : 'Сесть в авто'}
               >
-                <Car className="h-5 w-5" />
+                <Car className="h-4 w-4" />
                 <span className="font-mono text-[11px] font-bold">{inVehicle ? 'Выйти' : 'Сесть'}</span>
-              </button>
+              </button>}
               {inVehicle && <button
                 id="vbtn-cruise"
                 onClick={toggleCruise}
