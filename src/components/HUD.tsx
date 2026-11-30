@@ -69,6 +69,8 @@ interface HUDProps {
   feedEvents: FeedEvent[];
   roomId: string;
   unreadChat: number;
+  /** Open chat line; rendered in place of the feed so it sits exactly where chat lines appear. */
+  chatSlot?: React.ReactNode;
 }
 
 const TOP_BTN =
@@ -140,6 +142,7 @@ export const HUD: React.FC<HUDProps> = ({
   feedEvents,
   roomId,
   unreadChat,
+  chatSlot,
 }) => {
   // Speedometer calculation
   const speedKmH = playerVehicle ? Math.round(Math.abs(playerVehicle.speed) * 3.6) : Math.round(playerChar.speed * 3.6);
@@ -571,7 +574,7 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Radio feed: chat lines + join/leave, directly above the controls
           legend so it never overlaps it or the minimap regardless of screen size */}
       <div className={`pointer-events-none mt-auto mb-1 w-full flex flex-col gap-1.5 ${isTouchDevice ? 'pb-28' : ''}`}>
-        <NetworkFeed events={feedEvents} />
+        {chatSlot ?? <NetworkFeed events={feedEvents} />}
         {/* Touch layouts keep the bottom strip free for the wheel/pedals;
             they use the top-bar chat button instead. */}
         {!isTouchDevice && (

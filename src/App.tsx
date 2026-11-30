@@ -1189,6 +1189,18 @@ export default function App() {
         feedEvents={feedEvents}
         roomId={mpRoomId}
         unreadChat={unreadChat}
+        chatSlot={showChat && !showMultiplayer ? (
+          <ChatOverlay
+            status={mpStatus}
+            onlineCount={remotePlayers.length}
+            chatMessages={chatMessages}
+            remotePlayers={remotePlayers}
+            playerName={playerName}
+            onSendChat={(text) => multiplayerRef.current?.sendChat(text)}
+            onClose={() => setShowChat(false)}
+            onOpenNetworkSettings={() => { setShowChat(false); setShowMultiplayer(true); }}
+          />
+        ) : null}
       />
 
       {/* Steering wheel on every device; pedals remain touch-only. */}
@@ -1247,20 +1259,6 @@ export default function App() {
         />
       )}
 
-      {showChat && !showMultiplayer && (
-        <div className="pointer-events-none absolute inset-0 z-40">
-          <ChatOverlay
-            status={mpStatus}
-            onlineCount={remotePlayers.length}
-            chatMessages={chatMessages}
-            remotePlayers={remotePlayers}
-            playerName={playerName}
-            onSendChat={(text) => multiplayerRef.current?.sendChat(text)}
-            onClose={() => setShowChat(false)}
-            onOpenNetworkSettings={() => { setShowChat(false); setShowMultiplayer(true); }}
-          />
-        </div>
-      )}
 
       {showFullMap && (
         <FullMapModal
