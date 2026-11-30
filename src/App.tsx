@@ -22,7 +22,7 @@ import { MultiplayerClient } from './network/multiplayerClient';
 import { sound } from './audio/soundEngine';
 import { HUD } from './components/HUD';
 import { MainMenu } from './components/MainMenu';
-import { GameMode, MODE_RULES, START_REPUTATION, MAX_REPUTATION, pedestrianHitPenalty } from './game/gameMode';
+import { GameMode, MODE_RULES, START_REPUTATION, MAX_REPUTATION, debtInterest, pedestrianHitPenalty } from './game/gameMode';
 import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
@@ -856,7 +856,16 @@ export default function App() {
         if (arrivalResult.completedMission) {
         sound.playReward();
         confetti({ particleCount: 120, spread: 70, origin: { y: 0.6 } });
-        char.money += arrivalResult.completedMission.rewardMoney;
+        const interest = debtInterest(char.money);
+        char.money += arrivalResult.completedMission.rewardMoney - interest;
+        if (interest > 0) {
+          pushFeedEvent({
+            type: 'notice',
+            playerId: 'system',
+            name: 'Долг',
+            text: `Проценты по долгу: ${interest.toLocaleString('ru-RU')} ₽`,
+          });
+        }
         char.xp += arrivalResult.completedMission.rewardXp;
         // Level up check
         if (char.xp >= char.level * 500) {

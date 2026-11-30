@@ -120,6 +120,8 @@ export interface Pedestrian {
   panicCooldown?: number;
   panicTargetX?: number;
   panicTargetY?: number;
+  /** Stepped off a car's path: stays put until it passes, then resumes walking. */
+  dodging?: boolean;
   walkRoadType?: 'vertical' | 'horizontal';
   walkRoadCoord?: number;
   walkSide?: number;
