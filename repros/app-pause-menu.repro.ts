@@ -25,4 +25,8 @@ if (opensPause < 0 || opensPause < guardEnd || opensPause > gameInput) fail('Esc
 if (!/modalOpenRef\.current = [^;]*showPauseMenu/.test(source)) fail('the pause menu must count as an open modal (blocks driving keys)');
 if (!/if \(simulationPausedRef\.current\) \{[\s\S]{0,300}return;/.test(source)) fail('the game loop must skip the simulation while paused');
 
+// The map extrapolates the player marker from speed; on pause it must get 0,
+// or the marker runs ahead and snaps back on every HUD refresh.
+if (!/playerSpeed=\{isSimulationPaused\(gameMode, true\) \? 0/.test(source)) fail('the map must get zero player speed while the world is paused');
+
 console.log('app-pause-menu: OK - Esc toggles the menu, career pauses, sandbox keeps running');

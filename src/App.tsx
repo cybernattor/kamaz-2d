@@ -1307,7 +1307,10 @@ export default function App() {
           playerX={inVehicle ? playerVehicleRef.current.x : playerCharRef.current.x}
           playerY={inVehicle ? playerVehicleRef.current.y : playerCharRef.current.y}
           playerAngle={inVehicle ? playerVehicleRef.current.angle : playerCharRef.current.angle}
-          playerSpeed={inVehicle ? playerVehicleRef.current.speed : playerCharRef.current.speed}
+          // The map extrapolates the marker from speed; while the world is
+          // paused (career) the player stands still, so it must not drift.
+          playerSpeed={isSimulationPaused(gameMode, true) ? 0
+            : inVehicle ? playerVehicleRef.current.speed : playerCharRef.current.speed}
           cityMap={cityMapRef.current}
           trafficCars={trafficRef.current.npcVehicles}
           remotePlayers={remotePlayers}
