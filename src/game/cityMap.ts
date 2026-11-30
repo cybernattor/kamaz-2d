@@ -1,4 +1,5 @@
 import { DestructibleObject, GradeLevel, MapDecoration, MapTrail, PointOfInterest, TrafficLight } from '../types';
+import { SurfaceType } from './surfaces';
 import { buildGradeStructures, GradeStructure, locateOnGradeStructure } from './gradeSeparation';
 
 export type RoadClass = 'arterial' | 'street' | 'highway' | 'service' | 'dirt';
@@ -264,6 +265,23 @@ export class CityMap {
   /** True when a point sits on the drivable surface of any road. */
   public isOnRoad(x: number, y: number) {
     return this.clearanceToRoads({ x, y, width: 0, height: 0 }) < 0;
+  }
+
+  /**
+   * What a wheel at this point rolls on. Bridge decks and tunnels are always
+   * paved; a dirt track is dirt unless a paved road covers the same spot (a
+   * junction); anything off the roads is grass.
+   */
+  public surfaceAt(x: number, y: number, gradeLevel: GradeLevel = 'ground'): SurfaceType {
+    if (gradeLevel !== 'ground') return 'asphalt';
+    const point = { x, y, width: 0, height: 0 };
+    let onDirt = false;
+    for (const road of this.roads) {
+      if (this.clearanceToRoad(point, road) >= 0) continue;
+      if (road.roadClass !== 'dirt') return 'asphalt';
+      onDirt = true;
+    }
+    return onDirt ? 'dirt' : 'grass';
   }
 
   private overlapsRect(a: MapRect, b: MapRect, margin = 0) {

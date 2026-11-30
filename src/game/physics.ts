@@ -8,6 +8,7 @@ import {
   VehicleInstance,
 } from '../types';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
+import { SURFACE_GRIP, SurfaceType, configOnSurface } from './surfaces';
 import { effectiveWheelbase, integrateVehicleSpeed, maxGripYawRate, steerRate, steeringLockAngle } from './vehicleDynamics';
 import { Building, CityMap, WORLD_SIZE } from './cityMap';
 import { sound } from '../audio/soundEngine';
@@ -107,9 +108,11 @@ export class PhysicsEngine {
       // proportional steering instead of full-lock-or-nothing.
       steerAxis?: number;
     },
-    delta: number
+    delta: number,
+    surface: SurfaceType = 'asphalt'
   ) {
     const config = VEHICLE_CONFIGS[vehicle.type] || VEHICLE_CONFIGS.kamaz_dump;
+    const surfaceGrip = SURFACE_GRIP[surface];
     const isDestroyed = vehicle.health <= 0;
 
     // Dazed window after a hard hit: reduced steering authority and torque,
@@ -143,12 +146,13 @@ export class PhysicsEngine {
 
     // Damaged engine power loss
     const healthPowerFactor = vehicle.health < 30 ? 0.6 : vehicle.health < 60 ? 0.85 : 1.0;
+    const groundConfig = configOnSurface(config, surface);
     const dynamicsConfig = healthPowerFactor === 1 && dazeFactor === 1
-      ? config
+      ? groundConfig
       : {
-        ...config,
-        acceleration: config.acceleration * healthPowerFactor * dazeFactor,
-        reverseAcceleration: config.reverseAcceleration * healthPowerFactor * dazeFactor,
+        ...groundConfig,
+        acceleration: groundConfig.acceleration * healthPowerFactor * dazeFactor,
+        reverseAcceleration: groundConfig.reverseAcceleration * healthPowerFactor * dazeFactor,
       };
 
     // 2. Longitudinal dynamics: traction, air drag, engine braking and brakes.
@@ -179,7 +183,7 @@ export class PhysicsEngine {
       const geometricYaw = (worldSpeed / wheelbase) * Math.tan(vehicle.steeringAngle);
       // Tyres cap cornering force, so fast light cars no longer spin around
       // their own length; the handbrake still rotates past the cap to drift.
-      const gripYaw = maxGripYawRate(config.turnSpeed, worldSpeed);
+      const gripYaw = maxGripYawRate(config.turnSpeed * surfaceGrip.lateral, worldSpeed);
       const yaw = Math.max(-gripYaw, Math.min(gripYaw, geometricYaw));
       vehicle.angularVelocity = yaw * speedSign * driftMultiplier;
       vehicle.angle += vehicle.angularVelocity * delta;
@@ -195,7 +199,7 @@ export class PhysicsEngine {
     if (isDrifting) {
       const lateralDirX = -Math.sin(vehicle.angle);
       const lateralDirY = Math.cos(vehicle.angle);
-      const slipAmount = vehicle.steeringAngle * vehicle.speed * (1 - config.grip) * 1.6;
+      const slipAmount = vehicle.steeringAngle * vehicle.speed * (1 - config.grip * surfaceGrip.lateral) * 1.6;
       forwardVx += lateralDirX * slipAmount;
       forwardVy += lateralDirY * slipAmount;
     }
