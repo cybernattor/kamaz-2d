@@ -4,51 +4,59 @@
 # Один сервис отдаёт и игру (статика из dist/), и мультиплеер (WebSocket /ws):
 # сервер Express запускается из dist/server.cjs после `npm run build`.
 
-services:
-  - type: web
-    # Имя определяет адрес <name>.onrender.com (если поддомен занят, Render
-    # добавит суффикс). Дальше имя не менять: смена `name` в этом файле создаст
-    # НОВЫЙ сервис, а старый останется и будет тратить бесплатные часы.
-    name: sandbox-rp
-    runtime: node
-    region: frankfurt
-    # free засыпает после ~15 минут без трафика, первый заход после сна
-    # занимает около минуты, а комнаты мультиплеера хранятся в памяти и
-    # теряются при каждом сне и деплое. Для живой «Песочницы» нужен платный
-    # план (starter и выше).
-    plan: free
-    branch: main
+# Проект и окружение создаются этим файлом. Сервис описан внутри них, а не в
+# корневом `services`: корневой список только сохраняет уже назначенное
+# окружение и не помещает сервис в проект.
+# Не дублировать сервис в корневом `services`.
+projects:
+  - name: Sandbox RP
+    environments:
+      - name: production
+        services:
+          - type: web
+            # Имя определяет адрес <name>.onrender.com (если поддомен занят, Render
+            # добавит суффикс). Дальше имя не менять: смена `name` в этом файле создаст
+            # НОВЫЙ сервис, а старый останется и будет тратить бесплатные часы.
+            name: sandbox-rp
+            runtime: node
+            region: frankfurt
+            # free засыпает после ~15 минут без трафика, первый заход после сна
+            # занимает около минуты, а комнаты мультиплеера хранятся в памяти и
+            # теряются при каждом сне и деплое. Для живой «Песочницы» нужен платный
+            # план (starter и выше).
+            plan: free
+            branch: main
 
-    # Деплой только после зелёного CI (.github/workflows/ci.yml), а не на каждый
-    # коммит. Если проверки красные, прежняя версия продолжает работать.
-    autoDeployTrigger: checksPass
+            # Деплой только после зелёного CI (.github/workflows/ci.yml), а не на каждый
+            # коммит. Если проверки красные, прежняя версия продолжает работать.
+            autoDeployTrigger: checksPass
 
-    # Не пересобирать сервис из-за правок, которые не попадают в билд.
-    buildFilter:
-      ignoredPaths:
-        - "**/*.md"
-        - repros/**
-        - scripts/**
-        - .github/**
-        - .claude/**
-        - .codebase-memory/**
+            # Не пересобирать сервис из-за правок, которые не попадают в билд.
+            buildFilter:
+              ignoredPaths:
+                - "**/*.md"
+                - repros/**
+                - scripts/**
+                - .github/**
+                - .claude/**
+                - .codebase-memory/**
 
-    # Vite и его плагины лежат в dependencies, а esbuild приходит транзитивно,
-    # поэтому dev-зависимости для сборки не нужны (проверено: сборка проходит
-    # при NODE_ENV=production без `--include=dev`).
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
+            # Vite и его плагины лежат в dependencies, а esbuild приходит транзитивно,
+            # поэтому dev-зависимости для сборки не нужны (проверено: сборка проходит
+            # при NODE_ENV=production без `--include=dev`).
+            buildCommand: npm ci && npm run build
+            startCommand: npm start
 
-    # Сервер отвечает JSON {status:"ok"} на /api/health. Это проверка, что
-    # Express реально поднялся, а не просто что отдаётся статика на `/`.
-    healthCheckPath: /api/health
+            # Сервер отвечает JSON {status:"ok"} на /api/health. Это проверка, что
+            # Express реально поднялся, а не просто что отдаётся статика на `/`.
+            healthCheckPath: /api/health
 
-    envVars:
-      - key: NODE_VERSION
-        value: "22"
-      # Обязательно: без NODE_ENV=production server.ts поднимает dev-режим Vite
-      # (HMR, несобранные модули) вместо раздачи готового dist/.
-      - key: NODE_ENV
-        value: production
-      # PORT задавать не нужно: Render выставляет его сам (по умолчанию 10000),
-      # а сервер слушает 0.0.0.0:$PORT (см. server.ts, listenOnAvailablePort).
+            envVars:
+              - key: NODE_VERSION
+                value: "22"
+              # Обязательно: без NODE_ENV=production server.ts поднимает dev-режим Vite
+              # (HMR, несобранные модули) вместо раздачи готового dist/.
+              - key: NODE_ENV
+                value: production
+              # PORT задавать не нужно: Render выставляет его сам (по умолчанию 10000),
+              # а сервер слушает 0.0.0.0:$PORT (см. server.ts, listenOnAvailablePort).
