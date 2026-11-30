@@ -33,8 +33,10 @@ services:
         - .claude/**
         - .codebase-memory/**
 
-    # `--include=dev`: Vite, Tailwind, esbuild и TypeScript нужны для сборки.
-    buildCommand: npm ci --include=dev && npm run build
+    # Vite и его плагины лежат в dependencies, а esbuild приходит транзитивно,
+    # поэтому dev-зависимости для сборки не нужны (проверено: сборка проходит
+    # при NODE_ENV=production без `--include=dev`).
+    buildCommand: npm ci && npm run build
     startCommand: npm start
 
     # Сервер отвечает JSON {status:"ok"} на /api/health. Это проверка, что
@@ -44,6 +46,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Обязательно: без NODE_ENV=production server.ts поднимает dev-режим Vite
+      # (HMR, несобранные модули) вместо раздачи готового dist/.
       - key: NODE_ENV
         value: production
       # PORT задавать не нужно: Render выставляет его сам (по умолчанию 10000),
