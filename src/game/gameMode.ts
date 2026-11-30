@@ -15,11 +15,13 @@ export interface ModeRules {
   pedestrianPenalty: boolean;
   /** The WebSocket room. Career money lives on the client, so it stays offline. */
   multiplayer: boolean;
+  /** Fullscreen menus (Esc, map) stop the world. A shared room cannot pause. */
+  pauseInMenu: boolean;
 }
 
 export const MODE_RULES: Record<GameMode, ModeRules> = {
-  career: { economy: true, pedestrianPenalty: true, multiplayer: false },
-  sandbox: { economy: false, pedestrianPenalty: false, multiplayer: true },
+  career: { economy: true, pedestrianPenalty: true, multiplayer: false, pauseInMenu: true },
+  sandbox: { economy: false, pedestrianPenalty: false, multiplayer: true, pauseInMenu: false },
 };
 
 export const MODE_LABELS: Record<GameMode, { title: string; blurb: string }> = {
@@ -65,3 +67,7 @@ export function debtInterest(money: number): number {
 export function isGameMode(value: unknown): value is GameMode {
   return value === 'career' || value === 'sandbox';
 }
+
+/** Whether the simulation should stand still: a fullscreen menu is open in a mode that pauses. */
+export const isSimulationPaused = (mode: GameMode, fullscreenMenuOpen: boolean) =>
+  fullscreenMenuOpen && MODE_RULES[mode].pauseInMenu;

@@ -5,7 +5,8 @@ import { StaticSceneBaker } from '../game/staticScene';
 import {
   MapView, Viewport, clampView, mapScale, panBy, screenToWorld, worldToScreen, zoomAt,
 } from '../game/mapView';
-import { X, Map as MapIcon, Briefcase, Car, Users, Crosshair, Plus, Minus, Maximize2, List } from 'lucide-react';
+import { X, Crosshair, Plus, Minus, Maximize2, List } from 'lucide-react';
+import { MenuTab, MenuTabBar } from './MenuTabBar';
 
 // The fullscreen map is the "pause menu" page: the map covers the whole
 // screen, menu tabs run along the top, key hints along the bottom.
@@ -280,8 +281,6 @@ const FullMapCanvas: React.FC<FullMapCanvasProps> = ({
   );
 };
 
-export type PauseMenuTab = 'map' | 'missions' | 'garage' | 'online';
-
 interface FullMapModalProps {
   playerX: number;
   playerY: number;
@@ -294,7 +293,7 @@ interface FullMapModalProps {
   /** Mode flags from MODE_RULES: locked tabs stay visible but dimmed. */
   economy: boolean;
   multiplayer: boolean;
-  onOpenTab: (tab: Exclude<PauseMenuTab, 'map'>) => void;
+  onOpenTab: (tab: MenuTab) => void;
   onClose: () => void;
 }
 
@@ -329,13 +328,6 @@ export const FullMapModal: React.FC<FullMapModalProps> = ({
     if (poi) focus(poi.x, poi.y, 2.5);
   };
 
-  const tabs: { id: PauseMenuTab; label: string; icon: React.ReactNode; locked: boolean; hint: string }[] = [
-    { id: 'map', label: 'Карта', icon: <MapIcon className="h-4 w-4" />, locked: false, hint: 'M' },
-    { id: 'missions', label: 'Задания', icon: <Briefcase className="h-4 w-4" />, locked: !economy, hint: 'J' },
-    { id: 'garage', label: 'Гараж', icon: <Car className="h-4 w-4" />, locked: false, hint: 'G' },
-    { id: 'online', label: 'Онлайн', icon: <Users className="h-4 w-4" />, locked: !multiplayer, hint: '' },
-  ];
-
   return (
     <div
       id="modal-fullmap-backdrop"
@@ -361,46 +353,14 @@ export const FullMapModal: React.FC<FullMapModalProps> = ({
         onSelectPoi={selectPoi}
       />
 
-      {/* Top bar: menu tabs over a fade so they stay readable on any part of the map. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-slate-950/95 via-slate-950/70 to-transparent pb-10">
-        <div className="pointer-events-auto flex items-center gap-2 px-3 pt-3 sm:px-6 sm:pt-4">
-          <nav aria-label="Меню" className="flex min-w-0 flex-1 gap-1 overflow-x-auto sm:justify-center">
-            {tabs.map((tab) => {
-              const active = tab.id === 'map';
-              return (
-                <button
-                  key={tab.id}
-                  id={`btn-pause-tab-${tab.id}`}
-                  aria-current={active ? 'page' : undefined}
-                  disabled={tab.locked}
-                  title={tab.locked
-                    ? (tab.id === 'missions' ? 'Задания есть только в «Карьере»' : 'Онлайн есть только в «Песочнице»')
-                    : tab.hint ? `Клавиша ${tab.hint}` : undefined}
-                  onClick={() => { if (!active) onOpenTab(tab.id as Exclude<PauseMenuTab, 'map'>); }}
-                  className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-xs font-bold uppercase tracking-widest transition-colors sm:px-5 sm:text-sm ${
-                    active
-                      ? 'border-cyan-400 text-white'
-                      : tab.locked
-                        ? 'cursor-not-allowed border-transparent text-slate-600'
-                        : 'border-transparent text-slate-400 hover:border-slate-500 hover:text-slate-100'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-          <button
-            id="btn-close-fullmap"
-            onClick={onClose}
-            aria-label="Закрыть карту"
-            className="shrink-0 rounded-lg p-2 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-      </div>
+      <MenuTabBar
+        active="map"
+        economy={economy}
+        multiplayer={multiplayer}
+        onSelect={onOpenTab}
+        onClose={onClose}
+        closeLabel="Закрыть карту"
+      />
 
       {/* Map controls, right edge. */}
       <div className="absolute right-3 top-1/2 flex -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-950/85 shadow-lg sm:right-6">

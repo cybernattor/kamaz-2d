@@ -22,12 +22,14 @@ import { MultiplayerClient } from './network/multiplayerClient';
 import { sound } from './audio/soundEngine';
 import { HUD } from './components/HUD';
 import { MainMenu } from './components/MainMenu';
-import { GameMode, MODE_RULES, START_REPUTATION, MAX_REPUTATION, debtInterest, pedestrianHitPenalty } from './game/gameMode';
+import { GameMode, MODE_LABELS, MODE_RULES, START_REPUTATION, MAX_REPUTATION, debtInterest, isSimulationPaused, pedestrianHitPenalty } from './game/gameMode';
 import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { ChatOverlay } from './components/ChatOverlay';
 import { FullMapModal } from './components/FullMapModal';
+import { PauseMenu } from './components/PauseMenu';
+import type { MenuTab } from './components/MenuTabBar';
 import type { FeedEvent } from './components/NetworkFeed';
 import { VirtualControls } from './components/VirtualControls';
 import { repairCost } from './game/repair';
@@ -200,7 +202,10 @@ export default function App() {
   const [showMultiplayer, setShowMultiplayer] = useState<boolean>(false);
   const [showChat, setShowChat] = useState<boolean>(false);
   const [showFullMap, setShowFullMap] = useState<boolean>(false);
+  const [showPauseMenu, setShowPauseMenu] = useState<boolean>(false);
   const modalOpenRef = useRef(false);
+  // Career stops the world while a fullscreen menu (Esc, map) is open.
+  const simulationPausedRef = useRef(false);
   const showFullMapRef = useRef(false);
   const showGarageRef = useRef(false);
   const showMissionsRef = useRef(false);
@@ -393,11 +398,12 @@ export default function App() {
   // Global game shortcuts stay registered while a dialog is on screen, so
   // mirror that state in a ref for the stable keyboard listener below.
   useEffect(() => {
-    modalOpenRef.current = showGarage || showMissions || showMultiplayer || showFullMap || showChat;
+    modalOpenRef.current = showGarage || showMissions || showMultiplayer || showFullMap || showChat || showPauseMenu;
     showFullMapRef.current = showFullMap;
     showGarageRef.current = showGarage;
     showMissionsRef.current = showMissions;
-  }, [showGarage, showMissions, showMultiplayer, showFullMap, showChat]);
+    simulationPausedRef.current = isSimulationPaused(gameMode, showPauseMenu || showFullMap);
+  }, [showGarage, showMissions, showMultiplayer, showFullMap, showChat, showPauseMenu, gameMode]);
 
   // Handle Keyboard Input
   useEffect(() => {
@@ -427,6 +433,7 @@ export default function App() {
           setShowMultiplayer(false);
           setShowFullMap(false);
           setShowChat(false);
+          setShowPauseMenu(false);
         } else if (
           !e.repeat &&
           (e.code === 'KeyM' || e.code === 'KeyG' || (e.code === 'KeyJ' && !e.ctrlKey))
@@ -443,7 +450,16 @@ export default function App() {
           setShowGarage(!wasOpen && e.code === 'KeyG');
           setShowMissions(!wasOpen && e.code === 'KeyJ' && MODE_RULES[gameModeRef.current].economy);
           setShowMultiplayer(false);
+          setShowPauseMenu(false);
         }
+        return;
+      }
+
+      if (!e.repeat && e.code === 'Escape') {
+        // Esc with nothing open brings up the pause menu. Held keys are
+        // dropped so the car does not keep driving into it.
+        keysRef.current = {};
+        setShowPauseMenu(true);
         return;
       }
 
@@ -678,6 +694,7 @@ export default function App() {
       }
     };
 
+    let wasPaused = false;
     const loop = (now: number) => {
       const delta = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
@@ -698,6 +715,18 @@ export default function App() {
         setPedCount(trafficRef.current.pedestrians.length);
         lastHudUpdate = now;
       }
+
+      // Career pauses under fullscreen menus: nothing moves until they close.
+      if (simulationPausedRef.current) {
+        if (!wasPaused) {
+          sound.stopEngine();
+          sound.updateSkid(false);
+          wasPaused = true;
+        }
+        animationFrameId = requestAnimationFrame(loop);
+        return;
+      }
+      wasPaused = false;
 
       // Player input remains responsive at display rate. Expensive NPC
       // simulation below runs at a bounded fixed 30Hz instead.
@@ -1104,6 +1133,18 @@ export default function App() {
     moveAxisRef.current = value;
   };
 
+  // Tabs on the fullscreen menus (Esc menu, map) switch between pages.
+  // Locked tabs are disabled in the tab bar itself; the guard is a backstop.
+  const openMenuTab = (tab: MenuTab) => {
+    if (tab === 'missions' && !MODE_RULES[gameMode].economy) return;
+    if (tab === 'online' && !MODE_RULES[gameMode].multiplayer) return;
+    setShowPauseMenu(tab === 'pause');
+    setShowFullMap(tab === 'map');
+    setShowMissions(tab === 'missions');
+    setShowGarage(tab === 'garage');
+    setShowMultiplayer(tab === 'online');
+  };
+
   const handleVirtualSteer = (value: number | null) => {
     steerAxisRef.current = value;
   };
@@ -1174,6 +1215,7 @@ export default function App() {
         activeMission={activeMission}
         targetPoi={targetPoi}
         onOpenMap={() => setShowFullMap(true)}
+        onOpenPauseMenu={() => setShowPauseMenu(true)}
         onOpenGarage={() => setShowGarage(true)}
         economy={MODE_RULES[gameMode].economy}
         onOpenMissions={() => (MODE_RULES[gameMode].economy ? setShowMissions(true) : notifyModeLocked('missions'))}
@@ -1272,17 +1314,28 @@ export default function App() {
           targetPoi={targetPoi}
           economy={MODE_RULES[gameMode].economy}
           multiplayer={MODE_RULES[gameMode].multiplayer}
-          onOpenTab={(tab) => {
-            // Tabs in the map's top bar switch straight to the other menu.
-            // Locked tabs explain why instead of silently doing nothing.
-            if (tab === 'missions' && !MODE_RULES[gameMode].economy) { notifyModeLocked('missions'); return; }
-            if (tab === 'online' && !MODE_RULES[gameMode].multiplayer) { notifyModeLocked('multiplayer'); return; }
-            setShowFullMap(false);
-            if (tab === 'missions') setShowMissions(true);
-            else if (tab === 'garage') setShowGarage(true);
-            else setShowMultiplayer(true);
-          }}
+          onOpenTab={openMenuTab}
           onClose={() => setShowFullMap(false)}
+        />
+      )}
+
+      {showPauseMenu && (
+        <PauseMenu
+          modeTitle={MODE_LABELS[gameMode].title}
+          paused={MODE_RULES[gameMode].pauseInMenu}
+          economy={MODE_RULES[gameMode].economy}
+          multiplayer={MODE_RULES[gameMode].multiplayer}
+          isMuted={isMuted}
+          volume={volume}
+          showFps={showFps}
+          isNight={isNight}
+          onToggleMute={() => setIsMuted((current) => !current)}
+          onVolumeChange={setVolume}
+          onToggleFps={() => setShowFps((current) => !current)}
+          onToggleDayNight={toggleDayNight}
+          onOpenControlSettings={() => { setShowPauseMenu(false); setShowControlSettings(true); }}
+          onSelectTab={openMenuTab}
+          onClose={() => setShowPauseMenu(false)}
         />
       )}
     </div>

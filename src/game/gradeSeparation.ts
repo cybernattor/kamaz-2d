@@ -423,3 +423,34 @@ export const atBridgeRampFoot = (structures: GradeStructure[], x: number, y: num
   }
   return false;
 };
+
+/**
+ * The deck or tunnel roof over an entity: a bridge it is under on the ground,
+ * or the tunnel it is driving or walking through. Null when nothing covers it.
+ */
+export const coveringStructure = (structures: GradeStructure[], entity: GradeEntity): GradeStructure | null => {
+  const location = locateOnGradeStructure(structures, entity.x, entity.y);
+  if (!location) return null;
+  const level = entity.gradeLevel ?? 'ground';
+  return (location.structure.kind === 'bridge' ? level === 'ground' : level === 'tunnel') ? location.structure : null;
+};
+
+/**
+ * Whether `other` is on top of `covering`: on that bridge's deck, or on the
+ * ground road that runs over that tunnel's roof. These are what fade out
+ * together with the deck/roof while the local player is underneath.
+ */
+export const isAboveCovering = (
+  structures: GradeStructure[],
+  covering: GradeStructure | null,
+  other: GradeEntity
+): boolean => {
+  if (!covering) return false;
+  const level = other.gradeLevel ?? 'ground';
+  if (covering.kind === 'bridge' && level !== 'bridge') return false;
+  if (covering.kind === 'tunnel' && level !== 'ground') return false;
+  const location = locateOnGradeStructure([covering], other.x, other.y, covering.kind === 'bridge' ? 40 : 0);
+  if (!location) return false;
+  // Over a tunnel only its roofed stretch has a road on top; the ramps are open cuttings.
+  return covering.kind === 'bridge' || location.lift >= 1;
+};

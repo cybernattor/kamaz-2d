@@ -20,6 +20,7 @@ import {
   PersonStanding,
   TriangleAlert,
   Menu,
+  Pause,
   X,
   SlidersHorizontal,
   ArrowLeft,
@@ -55,6 +56,7 @@ interface HUDProps {
   activeMission: Mission | null;
   targetPoi: PointOfInterest | null;
   onOpenMap: () => void;
+  onOpenPauseMenu: () => void;
   onOpenGarage: () => void;
   onOpenMissions: () => void;
   onOpenMultiplayer: () => void;
@@ -127,6 +129,7 @@ export const HUD: React.FC<HUDProps> = ({
   activeMission,
   targetPoi,
   onOpenMap,
+  onOpenPauseMenu,
   economy = true,
   onOpenGarage,
   onOpenMissions,
@@ -394,6 +397,15 @@ export const HUD: React.FC<HUDProps> = ({
             id="hud-touch-menu"
             className="absolute left-0 top-full z-30 mt-1 flex max-w-[calc(100%-134px)] flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/95 p-1.5 shadow-xl"
           >
+            <button
+              id="btn-open-pause-menu"
+              onClick={() => { setShowMenu(false); onOpenPauseMenu(); }}
+              className="min-h-11 flex items-center justify-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 text-slate-200 cursor-pointer"
+              aria-label="Открыть меню игры"
+            >
+              <Pause className="w-4 h-4" />
+              <span className="text-[10px] font-bold">Пауза</span>
+            </button>
             <button
               id="btn-control-settings"
               onClick={() => { setShowMenu(false); onOpenControlSettings(); }}

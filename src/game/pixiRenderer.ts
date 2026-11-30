@@ -18,7 +18,9 @@ import {
   VehicleInstance,
 } from '../types';
 import { StaticSceneBaker } from './staticScene';
-import { atBridgeRampFoot, GradeEntity, GradeStructure, locateOnGradeStructure, updateGradeLevel } from './gradeSeparation';
+import {
+  atBridgeRampFoot, coveringStructure, GradeEntity, GradeStructure, isAboveCovering, locateOnGradeStructure, updateGradeLevel,
+} from './gradeSeparation';
 
 /** Opacity of a bridge deck / tunnel roof while the local player is under it. */
 const GRADE_OVERLAY_SEE_THROUGH_ALPHA = 0.35;
@@ -399,7 +401,8 @@ export class PixiGameRenderer {
     // out of it — it stays parked where they left it, not vanish — so it
     // renders regardless of inVehicle, same as any other vehicle.
     const ownVehicle = playerVehicle ? [playerVehicle] : [];
-    this.renderVehicles(trafficCars, ownVehicle, remotePlayers, bounds);
+    const covering = coveringStructure(cityMap.gradeStructures, inVehicle && playerVehicle ? playerVehicle : playerChar);
+    this.renderVehicles(trafficCars, ownVehicle, remotePlayers, bounds, covering, frameDelta);
     this.renderPedestrians(pedestrians, bounds);
     if (!inVehicle) {
       this.renderPlayerCharacter(playerChar, bounds);
@@ -407,7 +410,7 @@ export class PixiGameRenderer {
       this.hidePlayerCharacter();
     }
     this.labels.renderChatBubbles(playerVehicle, playerChar, inVehicle, remotePlayers, bounds);
-    this.fadeGradeOverlays(cityMap, inVehicle && playerVehicle ? playerVehicle : playerChar, frameDelta);
+    this.fadeGradeOverlays(covering, frameDelta);
     this.renderParticles(particles, bounds);
     this.renderBeacon(targetPoi, bounds);
     this.renderLighting(
@@ -543,18 +546,24 @@ export class PixiGameRenderer {
    * A deck or tunnel roof over the local player turns see-through, so they
    * do not vanish while driving or walking underneath it. Eases both ways.
    */
-  private fadeGradeOverlays(cityMap: CityMap, entity: GradeEntity, frameDelta: number) {
-    const location = locateOnGradeStructure(cityMap.gradeStructures, entity.x, entity.y);
-    const level = entity.gradeLevel ?? 'ground';
-    const covering = location && (location.structure.kind === 'bridge' ? level === 'ground' : level === 'tunnel')
-      ? location.structure
-      : null;
+  private fadeGradeOverlays(covering: GradeStructure | null, frameDelta: number) {
     const ease = 1 - Math.exp(-8 * frameDelta);
     for (const { sprite, structure } of this.gradeOverlaySprites) {
       const target = structure === covering ? GRADE_OVERLAY_SEE_THROUGH_ALPHA : 1;
       sprite.alpha += (target - sprite.alpha) * ease;
       if (Math.abs(target - sprite.alpha) < 0.005) sprite.alpha = target;
     }
+  }
+
+  /**
+   * Vehicles on top of the deck/roof the player is under fade with it, so
+   * the player is not hidden by the traffic crossing over them.
+   */
+  private fadeWithCovering(view: EntityView, covering: GradeStructure | null, entity: GradeEntity, frameDelta: number) {
+    const structures = this.currentMap?.gradeStructures ?? [];
+    const target = isAboveCovering(structures, covering, entity) ? GRADE_OVERLAY_SEE_THROUGH_ALPHA : 1;
+    const alpha = view.container.alpha + (target - view.container.alpha) * (1 - Math.exp(-8 * frameDelta));
+    view.container.alpha = Math.abs(target - alpha) < 0.005 ? target : alpha;
   }
 
   /**
@@ -639,7 +648,9 @@ export class PixiGameRenderer {
     npcVehicles: VehicleInstance[],
     playerVehicles: VehicleInstance[],
     remotePlayers: RemotePlayer[],
-    bounds: Bounds
+    bounds: Bounds,
+    covering: GradeStructure | null,
+    frameDelta: number
   ) {
     const active = new Set<string>();
     const activeLabels = new Set<string>();
@@ -648,6 +659,7 @@ export class PixiGameRenderer {
       active.add(vehicle.id);
       const view = this.getView(this.vehicleViews, vehicle.id, this.vehicleLayer, this.getVehicleTexture(vehicle));
       this.placeOnGradeLayer(view, vehicle.gradeLevel, this.vehicleLayer, this.bridgeVehicleLayer, vehicle);
+      this.fadeWithCovering(view, covering, vehicle, frameDelta);
       this.updateVehicleView(view, vehicle, bounds);
     }
     const remoteIds = new Set(remotePlayers.map((remote) => remote.id));
@@ -702,6 +714,7 @@ export class PixiGameRenderer {
       active.add(dummy.id);
       const dummyView = this.getView(this.vehicleViews, dummy.id, this.vehicleLayer, this.getVehicleTexture(dummy));
       this.placeOnGradeLayer(dummyView, grade.gradeLevel, this.vehicleLayer, this.bridgeVehicleLayer, grade);
+      this.fadeWithCovering(dummyView, covering, grade, frameDelta);
       this.updateVehicleView(dummyView, dummy, bounds);
       const vehicleConfig = VEHICLE_CONFIGS[remote.vehicleType] || VEHICLE_CONFIGS.sedan;
       this.labels.updateNameLabel(remote, bounds, vehicleConfig.width / 2 + 14);
