@@ -47,6 +47,21 @@ export function pedestrianHitPenalty(impactSpeed: number): PedestrianHitPenalty 
   };
 }
 
+/** Interest on debt, charged each time a mission is paid out. */
+export const DEBT_INTEREST_RATE = 0.05;
+
+/**
+ * Debt must cost something, or a fine is just a number. It must not be a trap
+ * either: missions are the only income, so blocking them would lock a player
+ * in debt for good. Interest stays below every mission reward (the debt floor
+ * is -100 000, so at most 5 000 against rewards of 9 500 and up), which means
+ * finishing any mission always still digs you out.
+ */
+export function debtInterest(money: number): number {
+  if (money >= 0) return 0;
+  return Math.round((-money * DEBT_INTEREST_RATE) / 50) * 50;
+}
+
 export function isGameMode(value: unknown): value is GameMode {
   return value === 'career' || value === 'sandbox';
 }

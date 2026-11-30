@@ -5,6 +5,10 @@ import { integrateVehicleSpeed } from './vehicleDynamics';
 import { SpatialHash } from './spatialHash';
 
 /** Distance before a capped arterial end at which an NPC turns around. */
+/** Gap a dodging pedestrian keeps from a car body, beyond its contact box. */
+const PEDESTRIAN_DODGE_GAP = 14;
+/** Seconds a dodging pedestrian stays put after the car's closest approach. */
+const PEDESTRIAN_DODGE_HOLD = 0.5;
 const ROAD_END_TURN_DISTANCE = 90;
 /** Speed an NPC turns around at the end of an arterial. */
 const ROAD_END_CRAWL_SPEED = 1.5;
@@ -1027,13 +1031,19 @@ export class TrafficAI {
     return true;
   }
 
-  private updatePedestrianCrosswalk(ped: Pedestrian, delta: number) {
+  private updatePedestrianCrosswalk(ped: Pedestrian, delta: number, playerVehicle?: VehicleInstance | null) {
     const crossing = ped.crosswalk;
     if (!crossing) return false;
 
     if (ped.state === 'waiting') {
       const signal = this.cityMap.trafficLights.find((light) => light.id === crossing.signalId);
       if (signal?.pedestrianState !== 'walk') return true;
+      // A green walk signal is not a licence to step in front of a car that
+      // is still bearing down on the crossing (a red-light runner, or traffic
+      // clearing the junction). Judge the middle of the roadway to be crossed.
+      const kerb = crossing.waypoints[0];
+      const far = crossing.waypoints[1];
+      if (kerb && far && this.findApproachingDanger({ x: (kerb.x + far.x) / 2, y: (kerb.y + far.y) / 2 }, playerVehicle)) return true;
       ped.state = 'walking';
     }
 
@@ -2794,8 +2804,42 @@ export class TrafficAI {
    * Shared by the honk reaction and the new proactive danger check: pick one
    * stable point along the sidewalk to run to, away from (fromX, fromY).
    */
-  private triggerPedestrianPanic(ped: Pedestrian, fromX: number, fromY: number) {
+  private triggerPedestrianPanic(
+    ped: Pedestrian,
+    fromX: number,
+    fromY: number,
+    threat?: { heading: number; type: VehicleInstance['type']; timeToClosestApproach: number }
+  ) {
     const angleAway = Math.atan2(ped.y - fromY, ped.x - fromX);
+    if (threat) {
+      // Running along the pavement is no escape from a car that is itself
+      // travelling along it: the car simply catches up. Step sideways off its
+      // path instead.
+      const normalX = -Math.sin(threat.heading);
+      const normalY = Math.cos(threat.heading);
+      const offset = (ped.x - fromX) * normalX + (ped.y - fromY) * normalY;
+      // Dead centre of the path: step away from the road, never into it.
+      const outward = ped.walkRoadType === 'vertical'
+        ? { x: Math.sign(ped.walkSide ?? 1) || 1, y: 0 }
+        : { x: 0, y: Math.sign(ped.walkSide ?? 1) || 1 };
+      const side = Math.abs(offset) > 8 ? Math.sign(offset) : (normalX * outward.x + normalY * outward.y >= 0 ? 1 : -1);
+      const config = VEHICLE_CONFIGS[threat.type] || VEHICLE_CONFIGS.sedan;
+      // Body half-width + contact margin + walking gap, plus the 18 units of
+      // slack at which the flee loop considers the target reached.
+      const clearLateral = config.width / 2 + 5 + PEDESTRIAN_DODGE_GAP + 18;
+      const travel = Math.max(0, clearLateral - Math.abs(offset)) + 6;
+      ped.panicTargetX = ped.x + normalX * side * travel;
+      ped.panicTargetY = ped.y + normalY * side * travel;
+      // Stay out of the way until the car has actually gone by, not for a
+      // fixed time: a fast car is still on its way when a fixed timer ends.
+      ped.panicTimer = Math.max(0.9, threat.timeToClosestApproach + PEDESTRIAN_DODGE_HOLD);
+      ped.panicCooldown = Math.max(1.5, ped.panicTimer + 0.3);
+      ped.dodging = true;
+      ped.crosswalk = undefined;
+      ped.state = 'fleeing';
+      ped.angle = Math.atan2(normalY * side, normalX * side);
+      return;
+    }
     if (ped.walkRoadType === 'vertical') {
       const bounds = this.getPedestrianAxisBounds(ped.y, this.pedestrianCrossings(ped, 'vertical'));
       ped.panicTargetX = (ped.walkRoadCoord ?? ped.x) + (ped.walkSide ?? 108);
@@ -2807,6 +2851,7 @@ export class TrafficAI {
     }
     ped.panicTimer = 0.9;
     ped.panicCooldown = 1.5;
+    ped.dodging = false;
     ped.crosswalk = undefined;
     ped.state = 'fleeing';
     ped.angle = angleAway;
@@ -2819,9 +2864,9 @@ export class TrafficAI {
    * alongside the pavement is harmless, while a fast car on a collision
    * course is noticed before the physics body makes contact.
    */
-  private findApproachingDanger(ped: Pedestrian, playerVehicle?: VehicleInstance | null) {
+  private findApproachingDanger(ped: { x: number; y: number }, playerVehicle?: VehicleInstance | null) {
     const vehicles = playerVehicle ? [...this.npcVehicles, playerVehicle] : this.npcVehicles;
-    let nearestDanger: { x: number; y: number; timeToClosestApproach: number } | null = null;
+    let nearestDanger: { x: number; y: number; heading: number; type: VehicleInstance['type']; timeToClosestApproach: number } | null = null;
 
     for (const vehicle of vehicles) {
       if (vehicle.health <= 0 && !vehicle.isPlayer) continue;
@@ -2853,7 +2898,7 @@ export class TrafficAI {
       if (Math.hypot(closestX, closestY) > safeClearance) continue;
 
       if (!nearestDanger || timeToClosestApproach < nearestDanger.timeToClosestApproach) {
-        nearestDanger = { x: vehicle.x, y: vehicle.y, timeToClosestApproach };
+        nearestDanger = { x: vehicle.x, y: vehicle.y, heading: vehicle.speed >= 0 ? vehicle.angle : vehicle.angle + Math.PI, type: vehicle.type, timeToClosestApproach };
       }
     }
     return nearestDanger;
@@ -3058,12 +3103,20 @@ export class TrafficAI {
           ped.speed = 2.0;
           ped.x += Math.cos(panicAngle) * ped.speed * 60 * delta;
           ped.y += Math.sin(panicAngle) * ped.speed * 60 * delta;
+        } else if (ped.dodging) {
+          // Out of the car's path: hold still until it has passed.
+          ped.state = 'waiting';
         } else {
           ped.panicTimer = 0;
           ped.state = 'walking';
           ped.speed = 1.1;
         }
         ped.panicTimer = Math.max(0, (ped.panicTimer || 0) - delta);
+        if (ped.panicTimer <= 0 && ped.dodging) {
+          ped.dodging = false;
+          ped.state = 'walking';
+          ped.speed = 1.1;
+        }
         continue;
       }
 
@@ -3089,12 +3142,12 @@ export class TrafficAI {
             ped.speechText = 'Куда прёшь?!';
             ped.speechTimer = 2.2;
           }
-          this.triggerPedestrianPanic(ped, danger.x, danger.y);
+          this.triggerPedestrianPanic(ped, danger.x, danger.y, { heading: danger.heading, type: danger.type, timeToClosestApproach: danger.timeToClosestApproach });
           continue;
         }
       }
 
-      if (this.updatePedestrianCrosswalk(ped, delta)) continue;
+      if (this.updatePedestrianCrosswalk(ped, delta, (playerVehicle?.gradeLevel ?? 'ground') === 'ground' ? playerVehicle : null)) continue;
 
       // Standard sidewalk pathfinding
       const distToTarget = Math.hypot(ped.targetX - ped.x, ped.targetY - ped.y);

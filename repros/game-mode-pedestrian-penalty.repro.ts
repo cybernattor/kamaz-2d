@@ -1,7 +1,7 @@
 import { CityMap } from '../src/game/cityMap';
 import { PhysicsEngine } from '../src/game/physics';
 import { TrafficAI } from '../src/game/trafficAI';
-import { MODE_RULES, pedestrianHitPenalty } from '../src/game/gameMode';
+import { MODE_RULES, debtInterest, pedestrianHitPenalty } from '../src/game/gameMode';
 
 function fail(message: string): never {
   throw new Error(message);
@@ -22,6 +22,12 @@ function main() {
   if (fast.fine <= slow.fine || fast.reputation <= slow.reputation) fail('A faster hit must cost more');
   if (pedestrianHitPenalty(500).fine !== pedestrianHitPenalty(20).fine) fail('Penalty must be capped');
   if (pedestrianHitPenalty(-15).fine !== fast.fine) fail('Reversing into someone costs the same');
+
+  // Debt costs money but can never trap the player: every mission reward
+  // (the smallest is 9 500) must outweigh the worst-case interest.
+  if (debtInterest(5000) !== 0 || debtInterest(0) !== 0) fail('No interest without debt');
+  if (debtInterest(-10000) <= 0) fail('Debt must cost interest');
+  if (debtInterest(-100000) >= 9500) fail('Interest at the debt floor would swallow a mission reward');
 
   const cityMap = new CityMap();
   const traffic = new TrafficAI(cityMap);
