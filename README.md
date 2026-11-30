@@ -1,7 +1,12 @@
-# KAMAZ RP
+# Sandbox RP
 
-2D top-down driving sandbox with KAMAZ trucks, traffic, pedestrians, missions,
-destructible environments and multiplayer.
+2D top-down driving game with two modes sharing one simulation:
+
+- **Career** — single player: jobs, money, reputation. Hitting a pedestrian
+  costs a fine and reputation.
+- **Sandbox** — multiplayer: free driving and physics, no economy, no penalties.
+
+Rules per mode live in `src/game/gameMode.ts`.
 
 Repository: https://github.com/cybernattor/kamaz-2d
 

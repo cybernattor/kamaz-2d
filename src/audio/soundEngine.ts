@@ -713,13 +713,14 @@ class SoundEngine {
   // someone leaving, a flat neutral blip for a chat message.
   // 'incoming' is a message from another player: a brighter, louder
   // three-note ding that stands out from the quiet system blip.
-  public playNotification(kind: 'chat' | 'incoming' | 'join' | 'leave' = 'chat') {
+  public playNotification(kind: 'chat' | 'incoming' | 'join' | 'leave' | 'notice' = 'chat') {
     if (!this.initialized || this.isMuted || !this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
     const [f1, f2] =
       kind === 'join' ? [523.25, 783.99] // C5 -> G5, rising
       : kind === 'leave' ? [659.25, 440.0] // E5 -> A4, falling
+      : kind === 'notice' ? [493.88, 392.0] // B4 -> G4, a sober warning
       : kind === 'incoming' ? [987.77, 1318.51] // B5 -> E6
       : [740.0, 740.0]; // F#5, flat
 

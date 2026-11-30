@@ -27,6 +27,12 @@ export type VehicleCrashHandler = (
   secondVehicle?: VehicleInstance
 ) => void;
 
+export type PedestrianHitHandler = (
+  pedestrian: Pedestrian,
+  vehicle: VehicleInstance,
+  impactSpeed: number
+) => void;
+
 function getBuildingContact(vehicle: VehicleInstance, width: number, length: number, building: Building) {
   const forward = { x: Math.cos(vehicle.angle), y: Math.sin(vehicle.angle) };
   const lateral = { x: -forward.y, y: forward.x };
@@ -388,7 +394,8 @@ export class PhysicsEngine {
     buildings: Building[],
     onPropDestroyed?: (propId: string) => void,
     delta: number = 0.016,
-    onVehicleCrash?: VehicleCrashHandler
+    onVehicleCrash?: VehicleCrashHandler,
+    onPedestrianHit?: PedestrianHitHandler
   ) {
     const now = performance.now();
     this.ensureCollisionIndexes(destructibles, pedestrians, buildings);
@@ -759,7 +766,8 @@ export class PhysicsEngine {
           ped.state = 'ragdoll';
           ped.ragdollTimer = 3.5;
           const angle = v1.angle + (travelDirection < 0 ? Math.PI : 0);
-          const pushForce = Math.min(20, Math.max(2.4, Math.abs(v1.speed) * 1.8));
+          const impactSpeed = Math.abs(v1.speed);
+          const pushForce = Math.min(20, Math.max(2.4, impactSpeed * 1.8));
           ped.vx = Math.cos(angle) * pushForce;
           ped.vy = Math.sin(angle) * pushForce;
           v1.speed *= 0.25;
@@ -769,6 +777,7 @@ export class PhysicsEngine {
           ];
           ped.speechTimer = 2.8;
           ped.vehicleHitCooldown = 1.0;
+          onPedestrianHit?.(ped, v1, impactSpeed);
 
           this.emitDebris(ped.x, ped.y, ped.shirtColor, 8);
           sound.playCrash(0.35);

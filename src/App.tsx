@@ -22,6 +22,7 @@ import { MultiplayerClient } from './network/multiplayerClient';
 import { sound } from './audio/soundEngine';
 import { HUD } from './components/HUD';
 import { MainMenu } from './components/MainMenu';
+import { GameMode, MODE_RULES, START_REPUTATION, MAX_REPUTATION, pedestrianHitPenalty } from './game/gameMode';
 import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
@@ -136,6 +137,7 @@ export default function App() {
     money: 25000,
     xp: 150,
     level: 1,
+    reputation: START_REPUTATION,
     inventory: { repairKits: 3, fuelCans: 2 },
   });
 
@@ -148,6 +150,12 @@ export default function App() {
   // keyboard/touch input stays gated until the player presses Play.
   const [gameStarted, setGameStarted] = useState(false);
   const gameStartedRef = useRef(false);
+  // Chosen on the start screen and fixed for the session: reload to switch.
+  const [gameMode, setGameMode] = useState<GameMode>('career');
+  const gameModeRef = useRef<GameMode>('career');
+  useEffect(() => {
+    gameModeRef.current = gameMode;
+  }, [gameMode]);
   useEffect(() => {
     gameStartedRef.current = gameStarted;
   }, [gameStarted]);
@@ -218,6 +226,18 @@ export default function App() {
     }, ttl);
   }, []);
 
+  // Career is offline and sandbox has no economy; say so instead of a dead key.
+  const notifyModeLocked = useCallback((what: 'missions' | 'multiplayer') => {
+    pushFeedEvent({
+      type: 'notice',
+      playerId: 'system',
+      name: 'Система',
+      text: what === 'missions'
+        ? 'Задания доступны только в режиме «Карьера»'
+        : 'Мультиплеер доступен только в режиме «Песочница»',
+    });
+  }, [pushFeedEvent]);
+
   // Messages from other players that arrived while the chat was closed.
   const [unreadChat, setUnreadChat] = useState(0);
   const myPlayerIdRef = useRef<string | null>(null);
@@ -253,7 +273,7 @@ export default function App() {
   // sitting on the start screen doesn't spawn the player into the room for
   // everyone else to see standing still.
   useEffect(() => {
-    if (!gameStarted) return;
+    if (!gameStarted || !MODE_RULES[gameMode].multiplayer) return;
 
     const mp = new MultiplayerClient(playerName, {
       onInit: (yourId, players, destructibles, spawn, assignedName) => {
@@ -363,7 +383,7 @@ export default function App() {
     return () => {
       mp.disconnect();
     };
-  }, [gameStarted]);
+  }, [gameStarted, gameMode]);
 
   // Update InVehicle ref
   useEffect(() => {
@@ -421,14 +441,15 @@ export default function App() {
             : showMissionsRef.current;
           setShowFullMap(!wasOpen && e.code === 'KeyM');
           setShowGarage(!wasOpen && e.code === 'KeyG');
-          setShowMissions(!wasOpen && e.code === 'KeyJ');
+          setShowMissions(!wasOpen && e.code === 'KeyJ' && MODE_RULES[gameModeRef.current].economy);
           setShowMultiplayer(false);
         }
         return;
       }
 
       if (!e.repeat && e.code === 'Enter') {
-        setShowChat(true);
+        if (MODE_RULES[gameModeRef.current].multiplayer) setShowChat(true);
+        else notifyModeLocked('multiplayer');
         return;
       }
 
@@ -471,8 +492,10 @@ export default function App() {
         if (inVehicleStateRef.current && (v.type === 'ambulance' || v.type === 'police')) {
           v.isSiren = !v.isSiren;
           sound.setSiren(v.isSiren);
-        } else {
+        } else if (MODE_RULES[gameModeRef.current].economy) {
           setShowMissions((prev) => !prev);
+        } else {
+          notifyModeLocked('missions');
         }
       } else if (e.code === 'KeyH') {
         playerVehicleRef.current.isHonking = true;
@@ -586,9 +609,10 @@ export default function App() {
   const repairVehicle = useCallback(() => {
     const vehicle = playerVehicleRef.current;
     const char = playerCharRef.current;
-    const cost = repairCost(vehicle.health, vehicle.maxHealth);
-    if (cost === 0 || char.money < cost) return;
-    char.money -= cost;
+    const bill = repairCost(vehicle.health, vehicle.maxHealth);
+    const free = !MODE_RULES[gameModeRef.current].economy;
+    if (bill === 0 || (!free && char.money < bill)) return;
+    if (!free) char.money -= bill;
     vehicle.health = vehicle.maxHealth;
     sound.playReward();
   }, []);
@@ -778,6 +802,22 @@ export default function App() {
             event.x,
             event.y
           );
+        },
+        (_ped, hitBy, impactSpeed) => {
+          // Only the player's own vehicle is billed, and only in career.
+          if (!hitBy.isPlayer || !MODE_RULES[gameModeRef.current].pedestrianPenalty) return;
+          const charState = playerCharRef.current;
+          const penalty = pedestrianHitPenalty(impactSpeed);
+          // Money may go negative: debt is the point of the penalty. The
+          // floor keeps the HUD from showing an absurd number after a pile-up.
+          charState.money = Math.max(-100000, charState.money - penalty.fine);
+          charState.reputation = Math.max(0, Math.min(MAX_REPUTATION, charState.reputation - penalty.reputation));
+          pushFeedEvent({
+            type: 'notice',
+            playerId: 'system',
+            name: 'Штраф',
+            text: `Сбит пешеход: штраф ${penalty.fine.toLocaleString('ru-RU')} ₽, репутация ${Math.round(charState.reputation)}/${MAX_REPUTATION}`,
+          });
         }
         );
 
@@ -1090,8 +1130,11 @@ export default function App() {
             onToggleFps={() => setShowFps((current) => !current)}
             playerName={playerName}
             onPlayerNameChange={setPlayerName}
+          gameMode={gameMode}
+          onGameModeChange={setGameMode}
           onPlay={() => {
             sound.init();
+            gameModeRef.current = gameMode;
             setGameStarted(true);
           }}
         />
@@ -1123,8 +1166,9 @@ export default function App() {
         targetPoi={targetPoi}
         onOpenMap={() => setShowFullMap(true)}
         onOpenGarage={() => setShowGarage(true)}
-        onOpenMissions={() => setShowMissions(true)}
-        onOpenMultiplayer={() => setShowChat(true)}
+        economy={MODE_RULES[gameMode].economy}
+        onOpenMissions={() => (MODE_RULES[gameMode].economy ? setShowMissions(true) : notifyModeLocked('missions'))}
+        onOpenMultiplayer={() => (MODE_RULES[gameMode].multiplayer ? setShowChat(true) : notifyModeLocked('multiplayer'))}
         onRepairVehicle={repairVehicle}
         onOpenControlSettings={() => setShowControlSettings(true)}
         onToggleHeadlights={cycleHeadlights}
@@ -1163,7 +1207,7 @@ export default function App() {
         />
       )}
 
-      {showMissions && (
+      {showMissions && MODE_RULES[gameMode].economy && (
         <MissionsModal
           missions={missionsRef.current.missions}
           activeMission={activeMission}

@@ -287,6 +287,8 @@ export interface PlayerCharacter {
   money: number;
   xp: number;
   level: number;
+  /** 0..100. Career only: drops when you hit pedestrians. */
+  reputation: number;
   inventory: {
     repairKits: number;
     fuelCans: number;

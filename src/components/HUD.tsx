@@ -32,6 +32,8 @@ import { CityMap } from '../game/cityMap';
 import { formatRubles, repairCost } from '../game/repair';
 
 interface HUDProps {
+  /** Career: money and reputation matter. Sandbox: repairs are free, no wallet. */
+  economy?: boolean;
   streetName: string;
   fps: number;
   showFps: boolean;
@@ -123,6 +125,7 @@ export const HUD: React.FC<HUDProps> = ({
   activeMission,
   targetPoi,
   onOpenMap,
+  economy = true,
   onOpenGarage,
   onOpenMissions,
   onOpenMultiplayer,
@@ -175,10 +178,17 @@ export const HUD: React.FC<HUDProps> = ({
 
   // Service station pricing: the repair button shows the bill for the
   // current damage and greys out when the car is intact or you can't pay.
-  const repairPrice = playerVehicle ? repairCost(playerVehicle.health, playerVehicle.maxHealth) : 0;
-  const repairDisabled = repairPrice === 0 || playerChar.money < repairPrice;
-  const repairTitle =
-    repairPrice === 0 ? 'Машина цела' : playerChar.money < repairPrice ? `Не хватает денег: ${formatRubles(repairPrice)}` : `Ремонт: ${formatRubles(repairPrice)}`;
+  const repairBill = playerVehicle ? repairCost(playerVehicle.health, playerVehicle.maxHealth) : 0;
+  const needsRepair = repairBill > 0;
+  const repairPrice = economy ? repairBill : 0;
+  const repairDisabled = !needsRepair || (economy && playerChar.money < repairBill);
+  const repairTitle = !needsRepair
+    ? 'Машина цела'
+    : !economy
+      ? 'Ремонт бесплатно'
+      : playerChar.money < repairBill
+        ? `Не хватает денег: ${formatRubles(repairBill)}`
+        : `Ремонт: ${formatRubles(repairBill)}`;
 
   return (
     <div
@@ -450,7 +460,8 @@ export const HUD: React.FC<HUDProps> = ({
               {condition}%
             </span>
             <span className="h-3 w-px bg-slate-700 mx-0.5" />
-            <span className="text-[11px] font-bold text-emerald-300">{formatRubles(playerChar.money)}</span>
+            {economy && <span className="text-[11px] font-bold text-emerald-300">{formatRubles(playerChar.money)}</span>}
+            {economy && <span className="text-[11px] font-bold text-sky-300" title="Репутация">★{Math.round(playerChar.reputation)}</span>}
             {showFps && <span className="text-[10px] text-slate-500">{fps}</span>}
           </div>
 
@@ -731,12 +742,12 @@ export const HUD: React.FC<HUDProps> = ({
             id="btn-repair-car"
             onClick={onRepairVehicle}
             disabled={repairDisabled}
-            title={`${repairTitle} · баланс ${formatRubles(playerChar.money)}`}
+            title={economy ? `${repairTitle} · баланс ${formatRubles(playerChar.money)}` : repairTitle}
             className="w-full flex items-center justify-center gap-1.5 text-xs font-mono font-bold py-1 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Wrench className="w-3.5 h-3.5" />
             <span className="sm:hidden">Ремонт [R]</span><span className="hidden sm:inline">Ремонт авто [R]</span>
-            <span className="text-emerald-300">{repairPrice > 0 ? formatRubles(repairPrice) : 'цела'}</span>
+            <span className="text-emerald-300">{needsRepair ? (economy ? formatRubles(repairPrice) : 'бесплатно') : 'цела'}</span>
           </button>
 
           {/* Headlights & Turn Signal Controls Bar (Screenshot Match) */}

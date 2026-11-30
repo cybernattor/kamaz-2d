@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Truck, Users, Wrench, Briefcase, Moon, Volume2, VolumeX, Settings, RotateCw, Github, Scale, UserRound, Play } from 'lucide-react';
+import { GameMode, MODE_LABELS } from '../game/gameMode';
+import { Truck, Users, Gamepad2, Wrench, Briefcase, Moon, Volume2, VolumeX, Settings, RotateCw, Github, Scale, UserRound, Play } from 'lucide-react';
 
 interface MainMenuProps {
   isTouchDevice: boolean;
@@ -11,13 +12,15 @@ interface MainMenuProps {
   onToggleFps: () => void;
   playerName: string;
   onPlayerNameChange: (name: string) => void;
+  gameMode: GameMode;
+  onGameModeChange: (mode: GameMode) => void;
   onPlay: () => void;
 }
 
 const TIPS_DESKTOP = [
   '[W] — газ, [S] — тормоз, а после остановки назад, [Space] — тормоз, [Shift] — ручник',
   'WASD — управление, [E] — сесть в машину или выйти из неё',
-  'Берите задания [J] и зарабатывайте деньги на новые машины',
+  'Карьера: берите задания [J] и зарабатывайте. Сбитый пешеход — штраф',
   'В гараже [G] можно сменить машину и её цвет',
   '[T] — переключить день/ночь, [L] — фары, [H] — гудок',
   'В скорой и полиции [J] включает сирену вместо заданий',
@@ -65,6 +68,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onToggleFps,
   playerName,
   onPlayerNameChange,
+  gameMode,
+  onGameModeChange,
   onPlay,
 }) => {
   const isPortrait = useIsPortrait();
@@ -100,24 +105,44 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <Truck className="w-10 h-10 text-white" />
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-100 tracking-tight">
-            KAMAZ <span className="text-cyan-400">RP</span>
+            Sandbox <span className="text-cyan-400">RP</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-400">
-            Живой город, грузы, мультиплеер — прямо в браузере
+            Живой город, работа и свободная физика — прямо в браузере
           </p>
         </div>
 
-        {/* Multiplayer callout — the game's headline feature gets its own
-            banner instead of blending into the badge row below. */}
-        <div className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-950/50 border border-emerald-500/50 px-3 py-2 shadow-[0_0_20px_rgba(16,185,129,0.15)] lg:col-start-1 lg:row-start-1 lg:flex-wrap lg:text-center">
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-          </span>
-          <Users className="w-4 h-4 text-emerald-400" />
-          <span className="text-sm font-extrabold text-emerald-300 tracking-tight">
-            Онлайн-мультиплеер — играйте вместе в живом городе
-          </span>
+        {/* Mode picker: career is offline (money lives on the client),
+            sandbox is the multiplayer room. */}
+        <div
+          role="radiogroup"
+          aria-label="Режим игры"
+          className="w-full grid grid-cols-2 gap-2 lg:col-start-1 lg:row-start-1 lg:grid-cols-1"
+        >
+          {(['career', 'sandbox'] as const).map((mode) => {
+            const selected = gameMode === mode;
+            const Icon = mode === 'career' ? Briefcase : Gamepad2;
+            return (
+              <button
+                key={mode}
+                id={`btn-mode-${mode}`}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => onGameModeChange(mode)}
+                className={`flex flex-col items-center gap-1 rounded-xl border px-3 py-2 text-center transition touch-manipulation cursor-pointer ${
+                  selected
+                    ? 'border-emerald-400 bg-emerald-950/60 shadow-[0_0_20px_rgba(16,185,129,0.15)]'
+                    : 'border-slate-700 bg-slate-900/60 hover:border-slate-500'
+                }`}
+              >
+                <span className={`flex items-center gap-1.5 text-sm font-extrabold ${selected ? 'text-emerald-300' : 'text-slate-300'}`}>
+                  <Icon className="h-4 w-4" /> {MODE_LABELS[mode].title}
+                </span>
+                <span className="text-[11px] text-slate-400">{MODE_LABELS[mode].blurb}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Feature badges */}

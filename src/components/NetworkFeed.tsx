@@ -1,10 +1,10 @@
 import React from 'react';
-import { MessageSquare, LogIn, LogOut } from 'lucide-react';
+import { MessageSquare, LogIn, LogOut, TriangleAlert } from 'lucide-react';
 import { nameColorForId } from '../game/nameGenerator';
 
 export interface FeedEvent {
   id: string;
-  type: 'chat' | 'join' | 'leave';
+  type: 'chat' | 'join' | 'leave' | 'notice';
   playerId: string;
   name: string;
   text?: string;
@@ -73,6 +73,19 @@ export const NetworkFeed: React.FC<NetworkFeedProps> = ({ events }) => {
                 <span className="font-bold truncate" style={{ color }}>{ev.name}</span>
               </div>
               <div className={`break-words ${incoming ? 'text-white' : 'text-slate-200'}`}>{ev.text}</div>
+            </div>
+          );
+        }
+
+        if (ev.type === 'notice') {
+          return (
+            <div
+              key={ev.id}
+              style={{ opacity: dim, animation: lifetimeAnimation(ev, 'feedSlideIn 0.28s ease-out') }}
+              className="rounded-lg border border-amber-500/60 bg-amber-950/80 px-3 py-1.5 text-xs font-mono text-amber-200 shadow-lg flex items-center gap-1.5"
+            >
+              <TriangleAlert className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span>{ev.text}</span>
             </div>
           );
         }
