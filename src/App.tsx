@@ -1270,6 +1270,18 @@ export default function App() {
           trafficCars={trafficRef.current.npcVehicles}
           remotePlayers={remotePlayers}
           targetPoi={targetPoi}
+          economy={MODE_RULES[gameMode].economy}
+          multiplayer={MODE_RULES[gameMode].multiplayer}
+          onOpenTab={(tab) => {
+            // Tabs in the map's top bar switch straight to the other menu.
+            // Locked tabs explain why instead of silently doing nothing.
+            if (tab === 'missions' && !MODE_RULES[gameMode].economy) { notifyModeLocked('missions'); return; }
+            if (tab === 'online' && !MODE_RULES[gameMode].multiplayer) { notifyModeLocked('multiplayer'); return; }
+            setShowFullMap(false);
+            if (tab === 'missions') setShowMissions(true);
+            else if (tab === 'garage') setShowGarage(true);
+            else setShowMultiplayer(true);
+          }}
           onClose={() => setShowFullMap(false)}
         />
       )}
