@@ -11,7 +11,6 @@ import {
   Wrench,
   Users,
   MessageSquare,
-  Compass,
   Car,
   Briefcase,
   ChevronDown,
@@ -76,6 +75,13 @@ interface HUDProps {
   /** Open chat line; rendered in place of the feed so it sits exactly where chat lines appear. */
   chatSlot?: React.ReactNode;
 }
+
+// Desktop top bar: small floating clusters styled like the fullscreen menus
+// (slate surface, cyan only for focus), so the city stays visible between them.
+const TOOL_GROUP = 'pointer-events-auto flex h-11 items-center rounded-xl border border-white/10 bg-slate-950/85 p-1 shadow-lg shadow-slate-950/40';
+const TOOL_BTN = 'flex h-full min-w-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-slate-200 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-400 active:scale-[0.97]';
+const TOOL_LABEL = 'hidden text-xs font-semibold lg:inline';
+const TOOL_KEY = 'rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] leading-none text-slate-400';
 
 const TOP_BTN =
   'flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-bold leading-none cursor-pointer select-none';
@@ -211,14 +217,14 @@ export const HUD: React.FC<HUDProps> = ({
       }}
     >
       {/* 1. TOP STATUS BAR — a single compact row; the minimap reserves space on the right */}
-      <div id="hud-top-bar" className="relative w-full pointer-events-auto">
+      <div id="hud-top-bar" className="relative w-full">
         {isTouchDevice ? (
-          <div className="flex items-center gap-0 pr-[126px] bg-slate-950/90 border border-slate-700/80 rounded-xl shadow-lg overflow-hidden">
+          <div className="pointer-events-auto flex items-center gap-0 pr-[126px] bg-slate-950/90 border border-slate-700/80 rounded-xl shadow-lg overflow-hidden">
                         <div className="flex items-center gap-1 px-1 py-1 shrink-0">
               <button
                 id="btn-open-garage"
                 onClick={() => { setShowMenu(false); onOpenGarage(); }}
-                className={`${TOP_BTN} bg-gradient-to-b from-orange-600 to-amber-700 border-amber-400/60 text-white`}
+                className={`${TOP_BTN} bg-slate-800/80 border-slate-600 text-slate-200`}
                 aria-label="Открыть гараж"
               >
                 <Car className="h-4 w-4" aria-hidden="true" />
@@ -227,7 +233,7 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-open-missions"
                 onClick={() => { setShowMenu(false); onOpenMissions(); }}
-                className={`${TOP_BTN} bg-gradient-to-b from-blue-600 to-indigo-700 border-indigo-400/60 text-white`}
+                className={`${TOP_BTN} bg-slate-800/80 border-slate-600 text-slate-200`}
                 aria-label="Открыть задания"
               >
                 <Briefcase className="h-4 w-4" aria-hidden="true" />
@@ -264,118 +270,101 @@ export const HUD: React.FC<HUDProps> = ({
             </div>
           </div>
         ) : (
-        <div className="flex flex-wrap items-center gap-0 pr-[126px] bg-slate-950/90 border border-slate-700/80 rounded-xl shadow-lg overflow-hidden">
-          {/* Street Name + FPS + Stats */}
-          <div className="min-w-0 flex-1 flex items-center gap-1.5 px-2.5 py-1.5">
-            <div className="min-w-0 flex items-center gap-1.5 text-cyan-400 font-bold text-xs tracking-wide">
-              <Compass className="w-3.5 h-3.5 text-cyan-400 animate-pulse shrink-0" />
-              <span className="font-mono truncate">{streetName}</span>
-            </div>
-
-            <div className="hidden sm:block h-4 w-px bg-slate-700 mx-0.5" />
-
-            {showFps && <div className="flex items-center gap-1 text-xs text-emerald-400 font-mono shrink-0">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-              <span>{fps}</span>
-            </div>}
-
-            <div className="hidden sm:block h-4 w-px bg-slate-700 mx-0.5" />
-
-            <div className="hidden sm:block text-xs text-slate-400 font-mono whitespace-nowrap shrink-0">
-              <span className="inline-flex items-center gap-1" aria-label={`${carCount} машин`}>
-                <CarFront className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" /> {carCount}
+        <div className="flex items-start justify-between gap-2 pr-[126px]">
+          {/* Where you are. The counters are diagnostics, so they follow the FPS setting. */}
+          <div className={`${TOOL_GROUP} min-w-0 flex-col !items-start justify-center px-3`}>
+            <span id="hud-street-name" title={streetName} className="max-w-full truncate font-display text-sm font-semibold leading-tight text-white">
+              {streetName}
+            </span>
+            {showFps && (
+              <span id="hud-debug-stats" className="flex max-w-full items-center gap-2.5 overflow-hidden whitespace-nowrap font-mono text-[10px] leading-tight tabular-nums text-slate-400">
+                <span>{fps} FPS</span>
+                <span className="inline-flex items-center gap-1" title="Машин в городе" aria-label={`${carCount} машин`}>
+                  <CarFront className="h-3 w-3" aria-hidden="true" /> {carCount}
+                </span>
+                <span className="inline-flex items-center gap-1" title="Пешеходов в городе" aria-label={`${pedCount} пешеходов`}>
+                  <PersonStanding className="h-3 w-3" aria-hidden="true" /> {pedCount}
+                </span>
               </span>
-              <span className="mx-1 inline-flex items-center gap-1" aria-label={`${pedCount} пешеходов`}>
-                <PersonStanding className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" /> {pedCount}
-              </span>
-            </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-1 border-l border-slate-700/70 px-1 py-1 shrink-0">
-            <button
-              id="btn-toggle-day-night"
-              onClick={onToggleDayNight}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-8'} flex items-center justify-center rounded-md bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer`}
-              title={isNight ? 'Ночь — переключить [T]' : 'День — переключить [T]'}
-              aria-label="Переключить день или ночь"
-            >
-              {isNight ? <Moon className="w-3.5 h-3.5 text-indigo-400" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
-            </button>
-
-            <button
-              id="btn-toggle-audio"
-              onClick={onToggleMute}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-8'} flex items-center justify-center rounded-md bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer`}
-              title={isMuted ? 'Звук выключен — включить' : 'Звук включён — выключить'}
-              aria-label="Переключить звук"
-            >
-              {isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
-            </button>
-
-            <div className="flex items-center bg-slate-800/80 rounded-md">
-              <button
-                id="btn-zoom-out"
-                onClick={onZoomOut}
-                className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-7'} flex items-center justify-center text-slate-300 hover:text-cyan-400 cursor-pointer`}
-                title="Уменьшить [-]"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
+          <div className="flex shrink-0 items-start gap-2">
+            <nav aria-label="Разделы игры" className={TOOL_GROUP}>
+              <button id="btn-open-garage" onClick={onOpenGarage} className={TOOL_BTN} title="Гараж [G]" aria-label="Открыть гараж">
+                <Car className="h-4 w-4" aria-hidden="true" />
+                <span className={TOOL_LABEL}>Гараж</span>
+                <kbd className={TOOL_KEY}>G</kbd>
               </button>
-              <span className="hidden sm:inline text-[10px] font-mono text-slate-400 px-0.5">{Math.round(zoom * 100)}%</span>
+              {/* Dimmed, not hidden, where the mode has no missions: a click explains why. */}
               <button
-                id="btn-zoom-in"
-                onClick={onZoomIn}
-                className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-7'} flex items-center justify-center text-slate-300 hover:text-cyan-400 cursor-pointer`}
-                title="Увеличить [+]"
+                id="btn-open-missions"
+                onClick={onOpenMissions}
+                className={`${TOOL_BTN} ${economy ? '' : 'opacity-50'}`}
+                title={economy ? 'Задания [J]' : 'Задания есть только в «Карьере»'}
+                aria-label="Открыть задания"
               >
-                <ZoomIn className="w-3.5 h-3.5" />
+                <Briefcase className="h-4 w-4" aria-hidden="true" />
+                <span className={TOOL_LABEL}>Задания</span>
+                <kbd className={TOOL_KEY}>J</kbd>
+              </button>
+              <button
+                id="btn-open-multiplayer"
+                onClick={onOpenMultiplayer}
+                className={TOOL_BTN}
+                title={multiplayerStatus === 'connected' ? `Чат — онлайн (${onlineCount + 1}) [Enter]` : 'Открыть чат [Enter]'}
+                aria-label="Открыть чат"
+              >
+                <span className="relative">
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  {multiplayerStatus === 'connected' && (
+                    <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-slate-950 bg-emerald-400" aria-hidden="true" />
+                  )}
+                </span>
+                <span className={TOOL_LABEL}>Чат</span>
+                {unreadChat > 0 ? (
+                  <span className="min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white">
+                    {unreadChat > 9 ? '9+' : unreadChat}
+                  </span>
+                ) : (
+                  <kbd className={TOOL_KEY}>Enter</kbd>
+                )}
+              </button>
+            </nav>
+
+            <div role="group" aria-label="Настройки" className={TOOL_GROUP}>
+              <button
+                id="btn-toggle-day-night"
+                onClick={onToggleDayNight}
+                className={TOOL_BTN}
+                title={isNight ? 'Ночь — переключить [T]' : 'День — переключить [T]'}
+                aria-label="Переключить день или ночь"
+              >
+                {isNight ? <Moon className="h-4 w-4" aria-hidden="true" /> : <Sun className="h-4 w-4" aria-hidden="true" />}
+              </button>
+              <button
+                id="btn-toggle-audio"
+                onClick={onToggleMute}
+                className={TOOL_BTN}
+                title={isMuted ? 'Звук выключен — включить' : 'Звук включён — выключить'}
+                aria-label="Переключить звук"
+              >
+                {isMuted ? <VolumeX className="h-4 w-4 text-rose-400" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
+              </button>
+              <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
+              <button id="btn-zoom-out" onClick={onZoomOut} className={TOOL_BTN} title="Уменьшить [-]" aria-label="Отдалить камеру">
+                <ZoomOut className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <span className="w-9 text-center font-mono text-[11px] tabular-nums text-slate-400">{Math.round(zoom * 100)}%</span>
+              <button id="btn-zoom-in" onClick={onZoomIn} className={TOOL_BTN} title="Увеличить [+]" aria-label="Приблизить камеру">
+                <ZoomIn className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
+              <button id="btn-open-pause-menu" onClick={onOpenPauseMenu} className={TOOL_BTN} title="Меню [Esc]" aria-label="Открыть меню игры">
+                <Menu className="h-4 w-4" aria-hidden="true" />
+                <kbd className={TOOL_KEY}>Esc</kbd>
               </button>
             </div>
-
-            <button
-              id="btn-open-garage"
-              onClick={() => { setShowMenu(false); onOpenGarage(); }}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8'} flex items-center justify-center gap-1 px-2 rounded-md bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white shadow cursor-pointer transition-all`}
-              title="Гараж [G]"
-              aria-label="Открыть гараж"
-            >
-              <Car className="w-3.5 h-3.5" />
-              <span className="text-[10px] font-bold font-mono">G</span>
-            </button>
-
-            <button
-              id="btn-open-missions"
-              onClick={() => { setShowMenu(false); onOpenMissions(); }}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8'} flex items-center justify-center gap-1 px-2 rounded-md bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow cursor-pointer transition-all`}
-              title="Задания [J]"
-              aria-label="Открыть задания"
-            >
-              <Briefcase className="w-3.5 h-3.5" />
-              <span className="text-[10px] font-bold font-mono">J</span>
-            </button>
-
-            <button
-              id="btn-open-multiplayer"
-              onClick={() => { setShowMenu(false); onOpenMultiplayer(); }}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8'} flex items-center justify-center gap-1 px-2 rounded-md border transition-colors cursor-pointer ${
-                multiplayerStatus === 'connected'
-                  ? 'bg-emerald-950/60 border-emerald-500 text-emerald-300 hover:bg-emerald-900/60'
-                  : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700'
-              }`}
-              title={multiplayerStatus === 'connected' ? `Чат — онлайн (${onlineCount + 1}) [Enter]` : 'Открыть чат [Enter]'}
-              aria-label="Открыть чат"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span className="text-[10px] font-bold">Чат</span>
-              {unreadChat > 0 && (
-                <span className="min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white animate-pulse">
-                  {unreadChat > 9 ? '9+' : unreadChat}
-                </span>
-              )}
-              <span className="text-[10px] font-bold font-mono">
-                {multiplayerStatus === 'connected' ? onlineCount + 1 : '—'}
-              </span>
-            </button>
           </div>
         </div>
         )}
@@ -398,7 +387,7 @@ export const HUD: React.FC<HUDProps> = ({
         {isTouchDevice && showMenu && (
           <div
             id="hud-touch-menu"
-            className="absolute left-0 top-full z-30 mt-1 flex max-w-[calc(100%-134px)] flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/95 p-1.5 shadow-xl"
+            className="pointer-events-auto absolute left-0 top-full z-30 mt-1 flex max-w-[calc(100%-134px)] flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/95 p-1.5 shadow-xl"
           >
             <button
               id="btn-open-pause-menu"

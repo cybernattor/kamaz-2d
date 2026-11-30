@@ -34,6 +34,7 @@ import type { FeedEvent } from './components/NetworkFeed';
 import { VirtualControls } from './components/VirtualControls';
 import { repairCost } from './game/repair';
 import { findEnterableVehicle } from './game/vehicleEntry';
+import { DEPOT_START } from './game/spawn';
 import { VEHICLE_CONFIGS } from './game/vehicleConfigs';
 import { resolveKeyboardPedals } from './game/vehicleDynamics';
 import { FixedStepAccumulator } from './game/fixedStep';
@@ -108,9 +109,7 @@ export default function App() {
     type: preferencesRef.current.vehicleType && VEHICLE_CONFIGS[preferencesRef.current.vehicleType as VehicleCategory]
       ? preferencesRef.current.vehicleType as VehicleCategory
       : 'kamaz_dump',
-    x: 1000,
-    y: 1000,
-    angle: 0,
+    ...DEPOT_START,
     speed: 0,
     steeringAngle: 0,
     angularVelocity: 0,
@@ -128,9 +127,7 @@ export default function App() {
   });
 
   const playerCharRef = useRef<PlayerCharacter>({
-    x: 1000,
-    y: 1000,
-    angle: 0,
+    ...DEPOT_START,
     speed: 0,
     health: 100,
     maxHealth: 100,
