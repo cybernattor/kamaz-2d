@@ -4,6 +4,10 @@ import { KMH_TO_WORLD_SPEED, VEHICLE_CONFIGS } from './vehicleConfigs';
 import { integrateVehicleSpeed } from './vehicleDynamics';
 import { SpatialHash } from './spatialHash';
 import { PedestrianAI } from './pedestrianAI';
+import { BodyPose, getBodyClearance, getPlanningBraking, getStoppingCurveSpeed } from './npcGeometry';
+import type { NPCAIExtra, TrafficDirection } from './trafficTypes';
+
+export type { NPCAIExtra, TrafficDirection } from './trafficTypes';
 
 /** Distance before a capped arterial end at which an NPC turns around. */
 const ROAD_END_TURN_DISTANCE = 90;
@@ -22,126 +26,29 @@ const BYPASS_REVERSE_SPEED = 1.2;
 /** Parking bays stay this far from a capped arterial end. */
 const ROAD_END_PARKING_MARGIN = 260;
 
-/**
- * Deceleration an NPC plans its stops with. The speed integrator brakes at
- * config.braking * 0.72 once the target is well below the current speed;
- * a quarter of that is held in reserve because it only brakes once the
- * target is 0.5 below the current speed, so a car planned at full service
- * braking lags its curve and arrives short.
- */
-function getPlanningBraking(config: VehicleConfig) {
-  return config.braking * 0.72 * 0.75;
+
+
+/** Per-car scratch state shared by the stages of TrafficAI.updateTraffic. */
+interface TrafficStepState {
+  car: VehicleInstance;
+  ai: NPCAIExtra;
+  config: VehicleConfig;
+  delta: number;
+  playerVehicle: VehicleInstance | null | undefined;
+  sirenActive: boolean;
+  cruiseSpeed: number;
+  targetSpeed: number;
+  shouldStop: boolean;
+  emergencyBrake: boolean;
+  waitingForTrafficLight: boolean;
+  stopLineIntersection: Intersection | null;
+  parkingDistance: number | undefined;
+  blockedByTraffic: boolean;
+  blockedByPlayer: boolean;
+  blockedObstacle: VehicleInstance | null;
+  activeIntersection: { inter: Intersection; approachDistance: number } | null;
 }
 
-/**
- * Fastest speed from which an NPC can still stop within `room` world units.
- * Speed moves a car `speed` units per 1/60 s, so braking from v to 0 at
- * rate b covers 60 * v^2 / (2 * b) units.
- */
-function getStoppingCurveSpeed(config: VehicleConfig, room: number) {
-  return Math.sqrt((2 * getPlanningBraking(config) * Math.max(0, room)) / 60);
-}
-
-type BodyPose = { x: number; y: number; angle: number; type: VehicleInstance['type'] };
-
-/**
- * Gap between two vehicle bodies as oriented rectangles (separating axis
- * test); negative when they overlap. Circles sized by vehicle length are far
- * wider than a car, so a bus counted a car standing beside its path as
- * blocking it.
- */
-function getBodyClearance(first: BodyPose, second: BodyPose) {
-  const corners = (body: BodyPose) => {
-    const config = VEHICLE_CONFIGS[body.type] || VEHICLE_CONFIGS.sedan;
-    const fx = Math.cos(body.angle);
-    const fy = Math.sin(body.angle);
-    const hl = config.length / 2;
-    const hw = config.width / 2;
-    return [[hl, hw], [hl, -hw], [-hl, -hw], [-hl, hw]]
-      .map(([a, b]) => ({ x: body.x + fx * a - fy * b, y: body.y + fy * a + fx * b }));
-  };
-  const a = corners(first);
-  const b = corners(second);
-  let best = -Infinity;
-  for (const body of [first, second]) {
-    for (const axis of [
-      { x: Math.cos(body.angle), y: Math.sin(body.angle) },
-      { x: -Math.sin(body.angle), y: Math.cos(body.angle) },
-    ]) {
-      let minA = Infinity; let maxA = -Infinity; let minB = Infinity; let maxB = -Infinity;
-      for (const point of a) { const p = point.x * axis.x + point.y * axis.y; minA = Math.min(minA, p); maxA = Math.max(maxA, p); }
-      for (const point of b) { const p = point.x * axis.x + point.y * axis.y; minB = Math.min(minB, p); maxB = Math.max(maxB, p); }
-      best = Math.max(best, minB - maxA, minA - maxB);
-    }
-  }
-  return best;
-}
-
-export type TrafficDirection = 'north' | 'south' | 'east' | 'west';
-
-export interface NPCAIExtra {
-  roadType: 'vertical' | 'horizontal';
-  roadCoord: number; // gx or gy coordinate
-  direction: TrafficDirection;
-  laneIndex: 0 | 1;
-  routeRoadIds: string[];
-  routeIndex: number;
-  rerouteCooldown: number;
-  routeSourcePoiId?: string;
-  routeTargetPoiId?: string;
-  isTurning: boolean;
-  /** The active turn is a U-turn at a capped arterial end: same road, opposite direction. */
-  isUTurn?: boolean;
-  /**
-   * Stopped (or stopping) for an ordinary traffic reason this frame: a red
-   * light, a leader in the queue, a yield. Nobody overtakes a car waiting in
-   * a queue.
-   */
-  holding?: boolean;
-  turnStartPos?: { x: number; y: number };
-  turnEndPos?: { x: number; y: number };
-  turnControlPos?: { x: number; y: number };
-  turnStartAngle: number;
-  turnTargetAngle: number;
-  targetRoadCoord: number;
-  targetDirection: TrafficDirection;
-  turnProgress: number;
-  lastIntersectionId?: string;
-  stuckTimer: number;
-  offroadTimer: number;
-  progressTimer: number;
-  lastX: number;
-  lastY: number;
-  groundBypass?: {
-    intersectionId: string;
-    waypoints: Array<{ x: number; y: number }>;
-    waypointIndex: number;
-  };
-  /**
-   * A sideways shift from the lane centre, driven like a real lane change
-   * (see driveLaneShift): an emergency swerve toward the kerb for a head-on
-   * threat, or a pass around a stopped obstacle. Released once the target is
-   * behind, after which the car eases back to the lane centre.
-   */
-  laneShift?: {
-    kind: 'evade' | 'bypass' | 'park';
-    targetId: string;
-    /** Signed shift from the lane centre along the road's lateral axis. */
-    offset: number;
-    released: boolean;
-    /** Bypass only: backing up to get room to pull out. */
-    reversing?: boolean;
-  };
-  activity: 'driving' | 'parked';
-  driveTimer: number;
-  nextParkingIn: number;
-  parkingTimer: number;
-  parkingPoiId?: string;
-  parkingCoordinate?: number;
-  parkingSide?: -1 | 1;
-  parkingPassengers?: number;
-  abandonAfterParking: boolean;
-}
 
 export class TrafficAI {
   public npcVehicles: VehicleInstance[] = [];
@@ -1484,913 +1391,1027 @@ export class TrafficAI {
     this.pedestrianIndex.clear();
     this.pedestrianIndex.insertAll(this.pedestrians);
 
-    for (const car of this.npcVehicles) {
-      if (car.isCrashed) {
-        car.speed = 0;
-        car.isBraking = true;
-        car.turnSignal = 'hazard';
-        car.crashTimer = Math.max(0, (car.crashTimer || 0) - delta);
-        car.crashSpeechTimer = Math.max(0, (car.crashSpeechTimer || 0) - delta);
 
-        if ((car.crashTimer || 0) <= 0) {
-          car.isCrashed = false;
-          car.crashTimer = undefined;
-          car.crashSpeech = undefined;
-          car.crashSpeechTimer = undefined;
-          car.turnSignal = 'none';
-          car.isBraking = false;
-        }
-        continue;
-      }
+    for (const car of this.npcVehicles) {
+      if (this.updateCrashedCar(car, delta)) continue;
       if (car.health <= 0) continue; // Wrecked vehicle
 
-      let ai = this.aiData.get(car.id);
-      if (!ai) {
-        ai = {
-          roadType: 'vertical',
-          roadCoord: this.gridX[0],
-          direction: 'south',
-          laneIndex: 0,
-          routeRoadIds: [],
-          routeIndex: 0,
-          rerouteCooldown: 0,
-          isTurning: false,
-          turnProgress: 0,
-          turnStartAngle: Math.PI / 2,
-          turnTargetAngle: Math.PI / 2,
-          targetRoadCoord: this.gridX[0],
-          targetDirection: 'south',
-          stuckTimer: 0,
-          offroadTimer: 0,
-          progressTimer: 0,
-          lastX: car.x,
-          lastY: car.y,
-          activity: 'driving',
-          driveTimer: 0,
-          nextParkingIn: 30,
-          parkingTimer: 0,
-          abandonAfterParking: false,
-        };
-        this.aiData.set(car.id, ai);
-      }
+      const ai = this.getOrCreateAi(car);
 
       const config = VEHICLE_CONFIGS[car.type] || VEHICLE_CONFIGS.sedan;
-      if (ai.activity === 'parked') {
-        ai.parkingTimer = Math.max(0, ai.parkingTimer - delta);
-        car.speed = 0;
-        car.isBraking = true;
-        car.npcParked = true;
-        continue;
-      }
-      ai.driveTimer += delta;
-      if (ai.driveTimer >= ai.nextParkingIn && !ai.isTurning && !ai.laneShift && !ai.groundBypass) {
-        this.planParkingStop(car, ai);
-      }
-      let parkingDistance: number | undefined;
-      if (ai.parkingCoordinate !== undefined && !ai.isTurning) {
-        const current = ai.roadType === 'vertical' ? car.y : car.x;
-        parkingDistance = ai.direction === 'south' || ai.direction === 'east'
-          ? ai.parkingCoordinate - current
-          : current - ai.parkingCoordinate;
-        const bayOffset = this.getParkingBayOffset(car, ai);
-        // Signal and start pulling over early enough for the sideways
-        // move, which only happens while rolling forward.
-        const pullOverRoom = Math.abs(bayOffset) / MAX_LANE_SHIFT_SLOPE + 30;
-        if (parkingDistance > 0 && parkingDistance < pullOverRoom + 60 && this.isParkingBayOccupied(car, ai, bayOffset)) {
-          // Someone got there first: drive on rather than pull into them.
-          ai.parkingCoordinate = undefined;
-          if (ai.laneShift?.kind === 'park') ai.laneShift.released = true;
-        } else if (!ai.laneShift && parkingDistance > 0 && parkingDistance < pullOverRoom) {
-          ai.laneShift = { kind: 'park', targetId: '', offset: bayOffset, released: false };
-          car.turnSignal = this.getShiftSignal(ai, bayOffset);
-        }
-        if (ai.laneShift?.kind === 'park' && !ai.laneShift.released) {
-          const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-          const laneCoord = ai.roadType === 'vertical' ? lane.x! : lane.y!;
-          const across = ai.roadType === 'vertical' ? car.x : car.y;
-          if (Math.abs(across - (laneCoord + ai.laneShift.offset)) < 1.5 && Math.abs(car.speed) < 0.4) {
-            this.beginParking(car, ai);
-            continue;
-          }
-        }
-        if (parkingDistance < -60) {
-          // Overshot the bay (held up by traffic): give up on this stop.
-          ai.parkingCoordinate = undefined;
-          if (ai.laneShift?.kind === 'park') ai.laneShift.released = true;
-          parkingDistance = undefined;
-        }
-      }
+      const parking = this.updateParkingStage(car, ai, delta);
+      if (parking.skip) continue;
       const cruiseSpeed = this.getNpcCruiseSpeed(car, ai);
       if (this.updateGroundBypass(car, ai, delta, cruiseSpeed)) {
         ai.lastX = car.x;
         ai.lastY = car.y;
         continue;
       }
-      const movementSinceLastTick = Math.hypot(car.x - ai.lastX, car.y - ai.lastY);
-      ai.progressTimer = movementSinceLastTick < 0.2 ? ai.progressTimer + delta : 0;
-      ai.rerouteCooldown = Math.max(0, ai.rerouteCooldown - delta);
-      ai.lastX = car.x;
-      ai.lastY = car.y;
-      // Hysteresis: a blocked route may be reconsidered, but not every frame.
-      // This is the traffic equivalent of a driver waiting for the next safe
-      // gap instead of oscillating between two turns.
-      if (
-        ai.progressTimer > 1.4 &&
-        ai.rerouteCooldown <= 0 &&
-        ai.routeSourcePoiId &&
-        ai.routeTargetPoiId
-      ) {
-        const blockedRoadIds = this.npcVehicles
-          .filter((candidate) => candidate.id !== car.id && candidate.isCrashed)
-          .map((candidate) => ai.routeRoadIds[Math.min(ai.routeIndex, Math.max(0, ai.routeRoadIds.length - 1))])
-          .filter((roadId): roadId is string => Boolean(roadId));
-        const alternative = this.cityMap.getRouteBetweenPois(
-          ai.routeSourcePoiId,
-          ai.routeTargetPoiId,
-          blockedRoadIds,
-          (edge) => {
-            const road = this.cityMap.roads.find((candidate) => candidate.id === edge.roadId);
-            if (!road) return 0;
-            const occupancy = this.npcVehicles.filter((candidate) => {
-              if (candidate.id === car.id || candidate.health <= 0) return false;
-              return road.points.some((point) => Math.hypot(candidate.x - point.x, candidate.y - point.y) < 130);
-            }).length;
-            const crashed = this.npcVehicles.some((candidate) =>
-              candidate.id !== car.id && candidate.isCrashed && road.points.some((point) => Math.hypot(candidate.x - point.x, candidate.y - point.y) < 150)
-            );
-            return occupancy * 24 + (crashed ? 12000 : 0);
-          }
-        );
-        if (alternative.length > 0) {
-          ai.routeRoadIds = alternative;
-          ai.routeIndex = 0;
-          ai.rerouteCooldown = 2.2;
-        }
-      }
+      this.updateProgressAndReroute(car, ai, delta);
       // Traffic uses the same world-unit scale as the player physics. Keeping
       // NPCs below 16 px/frame leaves enough distance to react to a light and
       // prevents the first frame burst from turning into a traffic pile-up.
-      let targetSpeed = cruiseSpeed;
-      let shouldStop = false;
-      // Full brake-pedal stop for an imminent collision, rather than the
-      // service braking the speed target produces.
-      let emergencyBrake = false;
-      let waitingForTrafficLight = false;
-      let stopLineIntersection: Intersection | null = null;
+      const s: TrafficStepState = {
+        car,
+        ai,
+        config,
+        delta,
+        playerVehicle,
+        sirenActive,
+        cruiseSpeed,
+        targetSpeed: cruiseSpeed,
+        shouldStop: false,
+        // Full brake-pedal stop for an imminent collision, rather than the
+        // service braking the speed target produces.
+        emergencyBrake: false,
+        waitingForTrafficLight: false,
+        stopLineIntersection: null,
+        parkingDistance: parking.parkingDistance,
+        blockedByTraffic: false,
+        blockedByPlayer: false,
+        blockedObstacle: null,
+        activeIntersection: null,
+      };
 
-      // 1. Off-Road Recovery: Check if shoved far off the road grid
-      let nearestRoadDist = 9999;
-      let nearestIsVert = true;
-      let nearestCoord = this.gridX[0];
-
-      for (const gx of this.gridX) {
-        const d = Math.abs(car.x - gx);
-        if (d < nearestRoadDist) {
-          nearestRoadDist = d;
-          nearestIsVert = true;
-          nearestCoord = gx;
-        }
-      }
-      for (const gy of this.gridY) {
-        const d = Math.abs(car.y - gy);
-        if (d < nearestRoadDist) {
-          nearestRoadDist = d;
-          nearestIsVert = false;
-          nearestCoord = gy;
-        }
-      }
-
-      if (nearestRoadDist > 110 && !ai.groundBypass) {
-        ai.offroadTimer += delta;
-        if (ai.offroadTimer > 2.0) {
-          // Clean respawn back onto nearest road lane
-          ai.offroadTimer = 0;
-          ai.isTurning = false;
-          ai.roadType = nearestIsVert ? 'vertical' : 'horizontal';
-          ai.roadCoord = nearestCoord;
-          ai.direction = nearestIsVert ? 'south' : 'east';
-          const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-          if (nearestIsVert) {
-            car.x = lane.x!;
-          } else {
-            car.y = lane.y!;
-          }
-          car.angle = lane.angle;
-          car.speed = cruiseSpeed;
-        }
-      } else {
-        ai.offroadTimer = 0;
-      }
-
-      // 2. Emergency Siren Yielding
-      if (sirenActive && playerVehicle && !car.isSiren) {
-        const distToEmergency = Math.hypot(playerVehicle.x - car.x, playerVehicle.y - car.y);
-        if (distToEmergency < 260) {
-          targetSpeed *= 0.35;
-        }
-      }
-
-      // 3. Traffic Light Stop Detection (Before intersection)
-      // The old 40-95px window was shorter than a full braking distance at
-      // cruise speed. NPCs could therefore leave the detection window while
-      // still moving and enter a red intersection.
-      if (!car.isSiren && !ai.isTurning) {
-        for (const inter of this.cityMap.intersections) {
-          if (inter.trafficControlled === false) continue;
-          // Once the car has entered this junction, it must clear it even if
-          // the new direction is red after a turn. Reapplying that signal
-          // clamps a turning car back to the old stop line across the lanes.
-          if (ai.lastIntersectionId === inter.id) continue;
-          let distAxis = 9999;
-          let lightState: 'red' | 'yellow' | 'green' = 'green';
-
-          // Two lanes per direction place the inner lane farther from the
-          // road center. Check the road corridor, not only the old single
-          // lane center, otherwise the second lane would ignore the light.
-          if (ai.roadType === 'vertical' && Math.abs(car.x - inter.x) < 110) {
-            if (ai.direction === 'south') {
-              distAxis = inter.y - car.y; // Approaching from North (above)
-              if (distAxis > 0 && distAxis < 230) {
-                const tl = this.cityMap.trafficLights.find(
-                  (t) => t.intersectionId === inter.id && t.direction === 'north'
-                );
-                if (tl) lightState = tl.state;
-              }
-            } else if (ai.direction === 'north') {
-              distAxis = car.y - inter.y; // Approaching from South (below)
-              if (distAxis > 0 && distAxis < 230) {
-                const tl = this.cityMap.trafficLights.find(
-                  (t) => t.intersectionId === inter.id && t.direction === 'south'
-                );
-                if (tl) lightState = tl.state;
-              }
-            }
-          } else if (ai.roadType === 'horizontal' && Math.abs(car.y - inter.y) < 110) {
-            if (ai.direction === 'east') {
-              distAxis = inter.x - car.x; // Approaching from West (left)
-              if (distAxis > 0 && distAxis < 230) {
-                const tl = this.cityMap.trafficLights.find(
-                  (t) => t.intersectionId === inter.id && t.direction === 'west'
-                );
-                if (tl) lightState = tl.state;
-              }
-            } else if (ai.direction === 'west') {
-              distAxis = car.x - inter.x; // Approaching from East (right)
-              if (distAxis > 0 && distAxis < 230) {
-                const tl = this.cityMap.trafficLights.find(
-                  (t) => t.intersectionId === inter.id && t.direction === 'east'
-                );
-                if (tl) lightState = tl.state;
-              }
-            }
-          }
-
-          if (lightState === 'red' || lightState === 'yellow') {
-            shouldStop = true;
-            waitingForTrafficLight = true;
-            stopLineIntersection = inter;
-            break;
-          }
-        }
-      }
+      this.recoverOffRoad(s);
+      this.applySirenYield(s);
+      this.detectTrafficLightStop(s);
 
       // Waiting out a red light is not a lack of progress. Counting it let a
       // long red trip the stuck-recovery on the first green frame, which
       // snapped the car into its lane and kicked it from 0 to cruise speed.
-      if (waitingForTrafficLight) ai.progressTimer = 0;
+      if (s.waitingForTrafficLight) ai.progressTimer = 0;
 
-      // 4. Intersection Conflict Avoidance
-      // Traffic lights control normal flow, but cars can still arrive during
-      // phase changes or while another vehicle is completing a turn. Reserve
-      // the crossing with a deterministic priority so perpendicular NPCs do
-      // not enter the same junction at the same time.
-      if (this.shouldYieldAtIntersection(car, ai, shouldStop)) {
-        shouldStop = true;
-        const activeIntersection = this.getActiveIntersection(car, ai);
-        stopLineIntersection = activeIntersection?.inter || stopLineIntersection;
-      }
-
-      // 5. Obstacle / Vehicle Distance Safe Braking
-      let blockedByTraffic = false;
-      let blockedByPlayer = false;
-      let blockedObstacle: VehicleInstance | null = null;
-      const activeIntersection = this.getActiveIntersection(car, ai);
-      if (!ai.isTurning) {
-        // Look as far ahead as this car needs to stop: a fixed short range
-        // left a car at cruise speed short of braking room behind a queue.
-        const scanRange = Math.max(220, (60 * Math.max(0, car.speed) ** 2) / (2 * getPlanningBraking(config)) + 80);
-        const allObstacles = this.vehicleIndex.queryRadius(car.x, car.y, scanRange);
-        if (playerVehicle && Math.hypot(playerVehicle.x - car.x, playerVehicle.y - car.y) <= scanRange) {
-          allObstacles.push(playerVehicle);
-        }
-        // The scan reacts to the first leader it finds, so it must be the
-        // nearest one; the spatial hash returns neighbours in cell order.
-        allObstacles.sort((first, second) =>
-          Math.hypot(first.x - car.x, first.y - car.y) - Math.hypot(second.x - car.x, second.y - car.y)
-        );
-        for (const other of allObstacles) {
-          if (other.id === car.id) continue;
-          if (!other.isPlayer && (other.health <= 0 || other.isCrashed)) continue;
-          // Mid lane shift, only bodies that actually overlap across the
-          // lane are in the way; the vehicle being passed is handled by
-          // controlBypass.
-          if (ai.laneShift && (other.id === ai.laneShift.targetId || !this.overlapsAcross(car, ai, other))) continue;
-
-          // Perpendicular cars are governed by the intersection reservation
-          // system. Treating them as a same-lane obstacle here made a car at
-          // the stop line brake for a vehicle crossing in front of it, which
-          // could freeze both approaches for an entire light cycle.
-          const otherAi = other.isPlayer ? undefined : this.aiData.get(other.id);
-          const sameTrafficLane = Boolean(
-            otherAi && this.areSameTrafficLane(ai, otherAi)
-          ) || Boolean(
-            other.isPlayer && Math.cos(other.angle - car.angle) > 0.35
-          );
-          if (!sameTrafficLane) {
-            // An oncoming car waiting in its own lane on this same road -
-            // going straight, not turning - crosses nobody's path. Treating
-            // it as a junction conflict let an oncoming queue lock this
-            // approach (and, at road ends, deadlock both directions).
-            const oncomingSameRoad = Boolean(
-              otherAi && !otherAi.isTurning && !ai.isTurning &&
-                otherAi.roadType === ai.roadType &&
-                otherAi.roadCoord === ai.roadCoord &&
-                otherAi.direction !== ai.direction
-            );
-            const otherInConflictZone = Boolean(
-              !oncomingSameRoad &&
-              activeIntersection &&
-              otherAi &&
-              activeIntersection.approachDistance > -20 &&
-              Math.hypot(other.x - activeIntersection.inter.x, other.y - activeIntersection.inter.y) < 105 &&
-              Math.hypot(other.x - car.x, other.y - car.y) < 145 &&
-              Math.abs(other.speed) < 1.0
-            );
-            if (otherInConflictZone) {
-              blockedByTraffic = true;
-              shouldStop = true;
-              stopLineIntersection = activeIntersection!.inter;
-            }
-            continue;
-          }
-
-            const dx = other.x - car.x;
-            const dy = other.y - car.y;
-            const dist = Math.hypot(dx, dy);
-
-          if (dist < scanRange && dist > 1) {
-            const forwardX = Math.cos(car.angle);
-            const forwardY = Math.sin(car.angle);
-            const dot = (dx * forwardX + dy * forwardY) / dist;
-            const targetLane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-            const playerInSameLane = !other.isPlayer || (
-              ai.roadType === 'vertical'
-                ? Math.abs(other.x - targetLane.x!) < 58
-                : Math.abs(other.y - targetLane.y!) < 58
-            );
-
-            if (dot > 0.82 && playerInSameLane) {
-              const otherConfig = VEHICLE_CONFIGS[other.type] || VEHICLE_CONFIGS.sedan;
-              // Bumper-to-bumper queue gap. The NPC value used to be shorter
-              // than a car (bodies overlapping), so this snap and the spacing
-              // pass (which wants half-lengths + 8) fought every frame.
-              // Plus a margin that grows with speed: drivers keep more room
-              // the faster they go, so a leader braking hard does not leave
-              // the follower nowhere to stop.
-              const safeFollowingDistance = other.isPlayer
-                ? (config.length + otherConfig.length) * 0.5 + 24
-                : (config.length + otherConfig.length) * 0.5 + 12 + Math.max(0, car.speed) * 4;
-              // A player closing in hard enough to count as a hit (physics.ts
-              // uses the same 5.5 threshold to trigger crash damage) should
-              // land one - not get dodged by the AI teleporting itself to a
-              // clean gap every step, which made the player unable to ever
-              // actually hit a car ahead of it.
-              const isPlayerRam = other.isPlayer && TrafficAI.isClosingFast(other, car);
-              if (dist < safeFollowingDistance && !isPlayerRam) {
-                if (other.isPlayer) blockedByPlayer = true;
-                blockedObstacle = other;
-                if (other.isPlayer) {
-                  targetSpeed = Math.min(targetSpeed, Math.max(0, other.speed * 0.92));
-                } else {
-                  // Inside the queue gap: stop hard. No position override -
-                  // teleporting the follower to the gap could jump it a car
-                  // length or more, and any residual overlap is the spacing
-                  // pass's job.
-                  shouldStop = true;
-                  if (car.speed > 0.5) emergencyBrake = true;
-                }
-                if (
-                  activeIntersection &&
-                  activeIntersection.approachDistance > -20 &&
-                  Math.hypot(other.x - activeIntersection.inter.x, other.y - activeIntersection.inter.y) < 105 &&
-                  Math.abs(other.speed) < 1.0
-                ) {
-                  blockedByTraffic = true;
-                }
-                if (dist < 26 && !car.isHonking && Math.random() < 0.04) {
-                  car.isHonking = true;
-                  setTimeout(() => {
-                    car.isHonking = false;
-                  }, 500);
-                }
-              } else if (!isPlayerRam) {
-                // Follow on a stopping curve: match the leader's speed when
-                // close, and only as fast as can still stop at the queue gap.
-                const leaderSpeed = Math.max(0, other.speed || 0);
-                const room = dist - safeFollowingDistance - Math.max(0, car.speed);
-                // Match the leader exactly: a fraction of its speed compounds
-                // down a platoon and slowed every queue behind the first car.
-                targetSpeed = Math.min(targetSpeed, leaderSpeed + getStoppingCurveSpeed(config, room));
-                const closingSpeed = Math.max(0, car.speed - leaderSpeed);
-                if (closingSpeed > 0.5 && room < (60 * closingSpeed ** 2) / (2 * config.braking * 0.72)) emergencyBrake = true;
-              }
-              break;
-            }
-          }
-        }
-      }
-
-      // The player can stop inside the conflict zone and is not required to
-      // follow NPC lane rules. After a short wait, use a safe low-speed ground
-      // detour instead of making the whole approach queue forever.
-      const playerBlocksActiveIntersection = Boolean(
-        !ai.isTurning &&
-        activeIntersection &&
-        playerVehicle &&
-        !playerVehicle.isCrashed &&
-        Math.abs(playerVehicle.speed) < 0.8 &&
-        activeIntersection.approachDistance > -20 &&
-        Math.hypot(playerVehicle.x - activeIntersection.inter.x, playerVehicle.y - activeIntersection.inter.y) < 120
-      );
-      if (playerBlocksActiveIntersection) {
-        blockedByPlayer = true;
-        shouldStop = true;
-        stopLineIntersection = activeIntersection!.inter;
-      }
-
-      // Dedicated player following controller. It works independently of the
-      // short-radius obstacle scan, so a stopped player is caught early enough
-      // for the NPC to settle behind the bumper rather than tap it first.
-      if (ai.laneShift?.kind === 'evade' && !ai.laneShift.released && (!playerVehicle || playerVehicle.id !== ai.laneShift.targetId)) {
-        ai.laneShift.released = true;
-      }
-      if (playerVehicle && !ai.isTurning) {
-        const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-        const playerDx = playerVehicle.x - car.x;
-        const playerDy = playerVehicle.y - car.y;
-        // Judge the player in the lane's frame, not the body's: mid-swerve
-        // the body is yawed, which would swing a head-on threat out of the
-        // "same lane" window and cancel the braking.
-        const forwardX = Math.cos(lane.angle);
-        const forwardY = Math.sin(lane.angle);
-        const aheadDistance = playerDx * forwardX + playerDy * forwardY;
-        const lateralDistance = Math.abs(playerDx * -forwardY + playerDy * forwardX);
-        const sameLane = ai.roadType === 'vertical'
-          ? Math.abs(playerVehicle.x - lane.x!) < 58
-          : Math.abs(playerVehicle.y - lane.y!) < 58;
-        const headingOpposition = Math.cos(playerVehicle.angle - lane.angle);
-        const isHeadOnThreat = sameLane && aheadDistance > 0 && aheadDistance < 240 && lateralDistance < 58 && headingOpposition < -0.65;
-
-        if (isHeadOnThreat) {
-          // Emergency response: full braking plus, room permitting, one
-          // committed swerve toward the kerb. Contact, if it still happens,
-          // is left to physics.
-          targetSpeed = 0;
-          shouldStop = true;
-          emergencyBrake = true;
-          blockedByPlayer = true;
-          if (!ai.laneShift) this.beginEvasion(car, ai, playerVehicle);
-        }
-        if (ai.laneShift?.kind === 'evade' && !ai.laneShift.released && ai.laneShift.targetId === playerVehicle.id) {
-          // Hold the swerve until the threat has passed alongside or turned
-          // away, then ease back into the lane.
-          const threatPassed = aheadDistance < -(config.length + (VEHICLE_CONFIGS[playerVehicle.type] || VEHICLE_CONFIGS.sedan).length) * 0.5;
-          if (threatPassed || (!isHeadOnThreat && aheadDistance > 260) || headingOpposition > -0.3) {
-            ai.laneShift.released = true;
-          }
-        }
-
-        const playerConfig = VEHICLE_CONFIGS[playerVehicle.type] || VEHICLE_CONFIGS.sedan;
-        const safeGap = (config.length + playerConfig.length) * 0.5 + 24;
-        const stoppingDistance = (60 * Math.max(0, car.speed) ** 2) / (2 * getPlanningBraking(config));
-        const followRange = Math.max(210, safeGap + stoppingDistance + 40);
-        const playerClosingFast = TrafficAI.isClosingFast(playerVehicle, car);
-        // Passing or swerving past the player: following rules do not apply
-        // once the bodies no longer overlap across the lane.
-        const followPlayer = !(ai.laneShift && (
-          (ai.laneShift.kind === 'bypass' && ai.laneShift.targetId === playerVehicle.id && !ai.laneShift.released) ||
-          !this.overlapsAcross(car, ai, playerVehicle)
-        ));
-
-        if (followPlayer && !isHeadOnThreat && !playerClosingFast && sameLane && aheadDistance > 0 && aheadDistance < followRange && lateralDistance < 58) {
-          // Brake along a stopping curve: the fastest speed from which
-          // service braking can still settle at safeGap behind the player.
-          // Seeing the player only at the old fixed 210 range left a car at
-          // cruise speed several hundred units short of the room it needs
-          // to stop, so it ploughed into a stopped player. This is a speed
-          // target only, so following a moving player stays smooth.
-          const room = aheadDistance - safeGap - Math.max(0, car.speed);
-          targetSpeed = Math.min(targetSpeed, Math.max(0, playerVehicle.speed * 0.92) + getStoppingCurveSpeed(config, room));
-          // Closing on a slower player too fast for service braking to stop
-          // in the room left: stand on the brake, as a driver would.
-          const closingSpeed = Math.max(0, car.speed - Math.max(0, playerVehicle.speed));
-          const serviceStoppingDistance = (60 * closingSpeed ** 2) / (2 * config.braking * 0.72);
-          if (closingSpeed > 0.5 && room < serviceStoppingDistance) emergencyBrake = true;
-        }
-
-        if (sameLane && aheadDistance < 0 && aheadDistance > -200 && lateralDistance < 58 && playerClosingFast) {
-          // Rammed from behind: a real driver cannot dodge sideways in time.
-          // Lean on the horn and keep driving rather than braking into it.
-          TrafficAI.honk(car, 700);
-        }
-
-        if (followPlayer && !isHeadOnThreat && sameLane && aheadDistance > 0 && aheadDistance < 210 && lateralDistance < 58) {
-          if (playerClosingFast) {
-            // The player is backing into the NPC. There is nowhere sensible
-            // to swerve to from a standstill-speed queue: sound the horn,
-            // stop, and leave any contact to physics.
-            targetSpeed = 0;
-            shouldStop = true;
-            blockedByPlayer = true;
-            TrafficAI.honk(car, 700);
-          } else {
-            blockedByPlayer = true;
-            blockedObstacle = playerVehicle;
-            // One frame's worth of coasting at the car's current speed can
-            // cross straight through a gap that still looked safe when this
-            // frame started (world units move ~car.speed per frame).
-            const projectedAheadDistance = aheadDistance - Math.max(0, car.speed);
-            if (projectedAheadDistance <= safeGap && Math.abs(playerVehicle.speed) < 0.5) {
-              // Last resort for a stationary player only, e.g. a car that
-              // spawned or turned in too close to stop on the curve above.
-              // A moving player is never snapped to, so the NPC cannot read
-              // as glued to their bumper.
-              shouldStop = true;
-              car.x = playerVehicle.x - forwardX * safeGap;
-              car.y = playerVehicle.y - forwardY * safeGap;
-              car.speed = 0;
-            }
-          }
-        }
-      }
-      if (blockedObstacle && !activeIntersection && ai.progressTimer > 0.45) {
-        this.startBypass(car, ai, blockedObstacle, playerVehicle);
-      }
-      if (blockedByPlayer && activeIntersection && ai.progressTimer > 2.5) {
-        if (this.startGroundBypass(car, ai, activeIntersection.inter)) continue;
-      }
-      if (blockedByTraffic && activeIntersection && ai.progressTimer > 3.5) {
-        if (this.startGroundBypass(car, ai, activeIntersection.inter)) continue;
-      }
-
-      // Braking alone is not enough when a car reaches a stop line at the
-      // end of a frame. Clamp its centre behind the line so a queue never
-      // waits on a crosswalk or in the conflict zone.
-      if (shouldStop && stopLineIntersection && !ai.isTurning) {
-        this.holdAtStopLine(car, ai, stopLineIntersection);
-        car.speed = 0;
-      }
-
-      // 6. Pedestrian Safety Braking
-      for (const ped of this.pedestrianIndex.queryRadius(car.x, car.y, 55)) {
-        if (ped.state === 'ragdoll') continue;
-        const pdx = ped.x - car.x;
-        const pdy = ped.y - car.y;
-        const pDist = Math.hypot(pdx, pdy);
-
-        if (pDist < 50) {
-          const forwardX = Math.cos(car.angle);
-          const forwardY = Math.sin(car.angle);
-          const dot = (pdx * forwardX + pdy * forwardY) / pDist;
-
-          if (dot > 0.8) {
-            shouldStop = true;
-            break;
-          }
-        }
-      }
-
-      // Recover from a genuine deadlock without breaking a normal red-light
-      // queue. A traffic phase is shorter than this timeout, so a car that has
-      // waited through a full phase is safe to re-seed behind the stop line.
-      // Every other reader of cityMap.intersections filters out uncontrolled
-      // landmarks (roundabouts, T-junctions) since NPCs never queue at them;
-      // this one didn't, so a map with more landmark markers than signalled
-      // crossings made most of the road network "near an intersection" and
-      // gave cars a 12s stuck tolerance almost everywhere instead of 2.5s.
-      const nearIntersection = this.cityMap.intersections.some(
-        (inter) => inter.trafficControlled !== false && Math.hypot(inter.x - car.x, inter.y - car.y) < 150
-      );
-      if (ai.progressTimer > 0.75 && !ai.isTurning) {
-        ai.stuckTimer += delta;
-        const stuckLimit = nearIntersection ? 12 : 2.5;
-        if (
-          ai.progressTimer > stuckLimit &&
-          (!waitingForTrafficLight || ai.progressTimer > 18)
-        ) {
-          ai.stuckTimer = 0;
-          if (ai.laneShift) {
-            // Never snap a car that is beside an obstacle back into its
-            // lane; drop the manoeuvre and let it ease back on its own.
-            ai.laneShift.released = true;
-            ai.laneShift.reversing = false;
-            ai.progressTimer = 0;
-            continue;
-          }
-          const activeIntersection = this.getActiveIntersection(car, ai);
-          if (activeIntersection) {
-            const ownerId = this.intersectionReservations.get(activeIntersection.inter.id);
-            if (ownerId && ownerId !== car.id) {
-              const owner = this.npcVehicles.find((candidate) => candidate.id === ownerId && candidate.health > 0);
-              const ownerAi = owner ? this.aiData.get(owner.id) : undefined;
-              const ownerInJunction = Boolean(
-                owner && ownerAi &&
-                  ((ownerAi.isTurning && ownerAi.lastIntersectionId === activeIntersection.inter.id) ||
-                    Math.hypot(owner.x - activeIntersection.inter.x, owner.y - activeIntersection.inter.y) < 60)
-              );
-
-              const ownerBlocked = Boolean(owner && Math.abs(owner.speed) <= 0.6);
-              if (ownerInJunction && !ownerBlocked && ai.progressTimer < stuckLimit) {
-                ai.stuckTimer = 11.5;
-                continue;
-              }
-              // If the reservation owner itself is stopped in the conflict
-              // zone, release it so one vehicle can escape instead of making
-              // both approaches wait forever.
-              this.intersectionReservations.delete(activeIntersection.inter.id);
-              this.intersectionReservationAge.delete(activeIntersection.inter.id);
-            }
-          }
-
-          const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-          if (ai.roadType === 'vertical') car.x = lane.x!;
-          else car.y = lane.y!;
-          // Recovery may realign the car to its lane, but must not teleport it
-          // backward; that rollback looked like a sudden position snap.
-          car.angle = lane.angle;
-          // Speed is left to the integrator: setting it outright launched a
-          // stationary car straight to cruise speed in one frame.
-          ai.progressTimer = 0;
-          ai.stuckTimer = 0;
-          ai.lastX = car.x;
-          ai.lastY = car.y;
-        }
-      } else {
-        ai.stuckTimer = 0;
-      }
-
-      // 7. Intersection Turning Navigation & Lane Handover
-      if (!ai.isTurning && !shouldStop) {
-        for (const inter of this.cityMap.intersections) {
-          if (inter.trafficControlled === false) continue;
-          const dInter = Math.hypot(inter.x - car.x, inter.y - car.y);
-
-          // Check if right at intersection entrance
-          if (dInter < 116 && ai.lastIntersectionId !== inter.id) {
-            ai.lastIntersectionId = inter.id;
-
-            const routeTurn = this.getRouteTurn(ai, inter);
-            const roll = routeTurn === null ? Math.random() : routeTurn ? 0.1 : 0.5;
-            if (roll < 0.32) {
-              // Decide Turn: Left or Right
-              const isRightTurn = roll < 0.16;
-              const occupiedByTurningNpc = this.npcVehicles.some((other) => {
-                if (other.id === car.id || other.health <= 0 || other.isCrashed) return false;
-                const otherAi = this.aiData.get(other.id);
-                return Boolean(
-                  otherAi?.isTurning &&
-                    otherAi.lastIntersectionId === inter.id &&
-                    Math.hypot(other.x - inter.x, other.y - inter.y) < 180
-                );
-              });
-              const reservedByAnotherNpc = this.intersectionReservations.get(inter.id);
-              if (occupiedByTurningNpc || (reservedByAnotherNpc && reservedByAnotherNpc !== car.id)) {
-                // Never start a second Bezier turn in the same conflict zone.
-                // Positional spacing cannot stabilize two perpendicular paths;
-                // yielding before the arc prevents the visible orbit/dance.
-                shouldStop = true;
-                targetSpeed = 0;
-                ai.lastIntersectionId = undefined;
-                break;
-              }
-              const turnResult = this.calculateIntersectionTurn(
-                inter,
-                ai.roadType,
-                ai.direction,
-                isRightTurn,
-                ai.laneIndex
-              );
-
-              if (turnResult) {
-                ai.isTurning = true;
-                ai.turnProgress = 0;
-                ai.turnStartPos = { x: car.x, y: car.y };
-                ai.turnEndPos = turnResult.endPos;
-                ai.turnControlPos = turnResult.controlPos;
-                ai.turnStartAngle = car.angle;
-                ai.turnTargetAngle = turnResult.targetAngle;
-                ai.targetRoadCoord = turnResult.targetRoadCoord;
-                ai.targetDirection = turnResult.targetDirection;
-                car.turnSignal = isRightTurn ? 'right' : 'left';
-                this.intersectionReservations.set(inter.id, car.id);
-                this.intersectionReservationAge.set(inter.id, 0);
-                // Commit to the turn before the car reaches the Bezier arc,
-                // giving the normal brake integrator time to shed speed.
-                targetSpeed = Math.min(targetSpeed, 8);
-              }
-            } else {
-              // Straight
-              car.turnSignal = 'none';
-            }
-            break;
-          }
-        }
-      }
+      this.applyIntersectionYield(s);
+      this.scanObstacles(s);
+      this.applyPlayerAvoidance(s);
+      if (this.startBypassesWhenBlocked(s)) continue;
+      this.holdStopLineAndYieldToPedestrians(s);
+      if (this.recoverFromDeadlock(s)) continue;
+      this.startIntersectionTurn(s);
 
       // A turn takes over steering; an unfinished swerve does not carry into it.
       if (ai.isTurning) ai.laneShift = undefined;
 
-      // 8. Execute Smooth Bezier Intersection Turn
-      if (ai.isTurning && ai.turnStartPos && ai.turnEndPos && ai.turnControlPos) {
-        // ~23 km/h on the tight city turn; the same cap governs every model
-        // so buses and sport coupes do not slide around corners alike.
-        targetSpeed = Math.min(targetSpeed, 6.5);
-        ai.turnProgress += Math.max(0.012, (car.speed * 0.12) * delta);
+      this.executeIntersectionTurn(s);
+      this.completeTurnAndClearIntersection(s);
+      this.limitSpeedForParkingAndRoadEnd(s);
 
-        if (ai.turnProgress >= 1.0) {
-          // Completed turn: transfer directly to destination lane
-          ai.isTurning = false;
-          car.x = ai.turnEndPos.x;
-          car.y = ai.turnEndPos.y;
-          car.angle = ai.turnTargetAngle;
-          car.turnSignal = 'none';
+      ai.holding = s.shouldStop || s.targetSpeed < 0.5;
 
-          if (ai.isUTurn) {
-            ai.isUTurn = false;
-            ai.direction = ai.targetDirection;
-          } else {
-            ai.roadType = ai.roadType === 'vertical' ? 'horizontal' : 'vertical';
-            ai.roadCoord = ai.targetRoadCoord;
-            ai.direction = ai.targetDirection;
-            // A parking stop planned on the previous road means nothing here.
-            ai.parkingCoordinate = undefined;
-            ai.routeIndex = Math.min(ai.routeRoadIds.length, ai.routeIndex + 1);
-            if (ai.routeIndex >= ai.routeRoadIds.length - 1 && ai.routeTargetPoiId) {
-              const nextPoi = this.cityMap.pois[(Number(car.id.replace(/\D/g, '')) + ai.routeIndex + 3) % this.cityMap.pois.length];
-              if (nextPoi) {
-                ai.routeSourcePoiId = ai.routeTargetPoiId;
-                ai.routeTargetPoiId = nextPoi.id;
-                ai.routeRoadIds = this.cityMap.getRouteBetweenPois(ai.routeSourcePoiId, ai.routeTargetPoiId);
-                ai.routeIndex = 0;
-              }
-            }
-          }
-        } else {
-          // Quadratic Bezier Position Interpolation
-          const t = ai.turnProgress;
-          const u = 1 - t;
-          const p0 = ai.turnStartPos;
-          const p1 = ai.turnControlPos;
-          const p2 = ai.turnEndPos;
-
-          car.x = u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x;
-          car.y = u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y;
-
-          // Angular interpolation with wrap-around safety
-          const diff = Math.atan2(
-            Math.sin(ai.turnTargetAngle - ai.turnStartAngle),
-            Math.cos(ai.turnTargetAngle - ai.turnStartAngle)
-          );
-          car.angle = ai.turnStartAngle + diff * t;
-        }
-      }
-
-      // Defensive turn completion: a contact correction or an interrupted
-      // frame must never leave an AI record with progress past 1.0 while the
-      // car is still marked as turning. Such a record skips normal movement
-      // forever and looks like a parked car at the corner.
-      if (ai.isTurning && ai.turnProgress >= 1) {
-        ai.isTurning = false;
-        if (ai.turnEndPos) {
-          car.x = ai.turnEndPos.x;
-          car.y = ai.turnEndPos.y;
-        }
-        car.angle = ai.turnTargetAngle;
-        car.turnSignal = 'none';
-        if (ai.isUTurn) {
-          ai.isUTurn = false;
-        } else {
-          ai.roadType = ai.roadType === 'vertical' ? 'horizontal' : 'vertical';
-          ai.roadCoord = ai.targetRoadCoord;
-          ai.parkingCoordinate = undefined;
-        }
-        ai.direction = ai.targetDirection;
-      }
-
-      // Clear intersection trigger once safely past
-      if (ai.lastIntersectionId && !ai.isTurning) {
-        const inter = this.cityMap.intersections.find((i) => i.id === ai.lastIntersectionId);
-        if (inter && Math.hypot(inter.x - car.x, inter.y - car.y) > inter.size / 2 + CROSSWALK_DEPTH + 24) {
-          ai.lastIntersectionId = undefined;
-        }
-      }
-
-      if (ai.laneShift?.kind === 'park' && !ai.laneShift.released && parkingDistance !== undefined) {
-        // Roll to a stop at the bay, slowly enough to complete the pull-in.
-        targetSpeed = Math.min(targetSpeed, 1.2 + getStoppingCurveSpeed(config, parkingDistance));
-        const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-        const across = ai.roadType === 'vertical' ? car.x : car.y;
-        const laneCoord = ai.roadType === 'vertical' ? lane.x! : lane.y!;
-        if (Math.abs(across - (laneCoord + ai.laneShift.offset)) < 1.5) shouldStop = true;
-      }
-
-      // Approaching the capped end of an arterial: slow to a crawl on a
-      // stopping curve so the turnaround below happens at walking pace. At
-      // cruise speed the lane-keeping controller swung the U-turn wide, past
-      // the end of the asphalt, and the spacing pass shoved the queue behind
-      // it further off the road.
-      if (!ai.isTurning) {
-        const roadEndDistance = this.getRoadEndDistance(car, ai);
-        if (roadEndDistance !== undefined) {
-          const room = roadEndDistance - ROAD_END_TURN_DISTANCE;
-          targetSpeed = Math.min(targetSpeed, ROAD_END_CRAWL_SPEED + getStoppingCurveSpeed(config, room));
-          // Too fast to make the turn point on service braking: brake hard
-          // rather than sail past the end of the asphalt.
-          const excess = Math.max(0, car.speed - ROAD_END_CRAWL_SPEED);
-          if (excess > 0.5 && room < (60 * excess ** 2) / (2 * config.braking * 0.72)) emergencyBrake = true;
-          // At the turn point with the arc occupied: wait for a gap.
-          if (room < 4 && !this.isRoadEndUTurnClear(car, this.planRoadEndUTurn(car, ai))) shouldStop = true;
-        }
-      }
-
-      ai.holding = shouldStop || targetSpeed < 0.5;
-
-      let reverseForRoom = false;
-      if (ai.laneShift?.kind === 'bypass' && !ai.laneShift.released && !ai.isTurning) {
-        const bypassControl = this.controlBypass(car, ai, cruiseSpeed, playerVehicle);
-        if (bypassControl === 'reverse') reverseForRoom = true;
-        else targetSpeed = Math.min(targetSpeed, bypassControl);
-      }
-
-      // 9. Speed Integration. NPCs use the same physically-scaled
-      // acceleration/braking model as the player and only target the road
-      // cruise speed chosen by the traffic controller.
-      const speedBeforeIntegration = car.speed;
-      if (reverseForRoom && !shouldStop) {
-        // Creep back at walking pace to make room to pull out.
-        car.speed = Math.max(-BYPASS_REVERSE_SPEED, integrateVehicleSpeed(car.speed, config, { reverse: true }, delta));
-      } else {
-        car.speed = integrateVehicleSpeed(car.speed, config, emergencyBrake
-          ? { brake: true }
-          : { targetSpeed: shouldStop ? 0 : targetSpeed }, delta);
-      }
-      car.isBraking = shouldStop || car.speed < speedBeforeIntegration - 0.01;
-      car.isReversing = car.speed < -0.3;
-
-      // 10. Straight Road Driving & Active Lane-Centering
-      if (!ai.isTurning && ai.laneShift) {
-        this.driveLaneShift(car, ai, delta);
-      } else if (!ai.isTurning) {
-        const targetLane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
-
-        // Integrate forward motion along current heading
-        const vx = Math.cos(car.angle) * car.speed;
-        const vy = Math.sin(car.angle) * car.speed;
-        car.x += vx * 60 * delta;
-        car.y += vy * 60 * delta;
-
-        // Active Lane Keeping Controller
-        if (ai.roadType === 'vertical') {
-          // Align X to lane center
-          car.x += (targetLane.x! - car.x) * Math.min(1.0, 4.0 * delta);
-          // Align heading
-          const diff = Math.atan2(Math.sin(targetLane.angle - car.angle), Math.cos(targetLane.angle - car.angle));
-          car.angle += diff * Math.min(1.0, 4.8 * delta);
-        } else {
-          // Align Y to lane center
-          car.y += (targetLane.y! - car.y) * Math.min(1.0, 4.0 * delta);
-          // Align heading
-          const diff = Math.atan2(Math.sin(targetLane.angle - car.angle), Math.cos(targetLane.angle - car.angle));
-          car.angle += diff * Math.min(1.0, 4.8 * delta);
-        }
-      }
-
-      // Turn around before reaching the capped road ends; never teleport
-      // traffic from one side of the map to the other.
-      if (!ai.isTurning) {
-        const roadEndDistance = this.getRoadEndDistance(car, ai);
-        if (roadEndDistance !== undefined && roadEndDistance < ROAD_END_TURN_DISTANCE) {
-          const plan = this.planRoadEndUTurn(car, ai);
-          if (this.isRoadEndUTurnClear(car, plan)) this.beginRoadEndUTurn(car, ai, plan);
-        }
-      }
+      const reverseForRoom = this.applyBypassControl(s);
+      this.integrateSpeed(s, reverseForRoom);
+      this.driveStraightOrShift(s);
+      this.startRoadEndUTurnIfNeeded(s);
     }
+
 
     // Rebuild the broad-phase after movement before the final queue-separation pass.
     this.vehicleIndex.clear();
     this.vehicleIndex.insertAll(this.npcVehicles);
     this.resolveNpcSpacing();
   }
+
+  /** Crashed cars sit still with hazards on until the timer runs out. True means the car was crashed and the caller skips it. */
+  private updateCrashedCar(car: VehicleInstance, delta: number): boolean {
+    if (!car.isCrashed) return false;
+      car.speed = 0;
+      car.isBraking = true;
+      car.turnSignal = 'hazard';
+      car.crashTimer = Math.max(0, (car.crashTimer || 0) - delta);
+      car.crashSpeechTimer = Math.max(0, (car.crashSpeechTimer || 0) - delta);
+
+      if ((car.crashTimer || 0) <= 0) {
+        car.isCrashed = false;
+        car.crashTimer = undefined;
+        car.crashSpeech = undefined;
+        car.crashSpeechTimer = undefined;
+        car.turnSignal = 'none';
+        car.isBraking = false;
+      }
+    return true;
+  }
+
+  private getOrCreateAi(car: VehicleInstance): NPCAIExtra {
+    let ai = this.aiData.get(car.id);
+    if (!ai) {
+      ai = {
+        roadType: 'vertical',
+        roadCoord: this.gridX[0],
+        direction: 'south',
+        laneIndex: 0,
+        routeRoadIds: [],
+        routeIndex: 0,
+        rerouteCooldown: 0,
+        isTurning: false,
+        turnProgress: 0,
+        turnStartAngle: Math.PI / 2,
+        turnTargetAngle: Math.PI / 2,
+        targetRoadCoord: this.gridX[0],
+        targetDirection: 'south',
+        stuckTimer: 0,
+        offroadTimer: 0,
+        progressTimer: 0,
+        lastX: car.x,
+        lastY: car.y,
+        activity: 'driving',
+        driveTimer: 0,
+        nextParkingIn: 30,
+        parkingTimer: 0,
+        abandonAfterParking: false,
+      };
+      this.aiData.set(car.id, ai);
+    }
+    return ai;
+  }
+
+  /** Parked cars idle; driving cars may plan, approach and pull into a parking bay. `skip` ends the car's update for this tick. */
+  private updateParkingStage(car: VehicleInstance, ai: NPCAIExtra, delta: number): { skip: boolean; parkingDistance: number | undefined } {
+    if (ai.activity === 'parked') {
+      ai.parkingTimer = Math.max(0, ai.parkingTimer - delta);
+      car.speed = 0;
+      car.isBraking = true;
+      car.npcParked = true;
+      return { skip: true, parkingDistance: undefined };
+    }
+    ai.driveTimer += delta;
+    if (ai.driveTimer >= ai.nextParkingIn && !ai.isTurning && !ai.laneShift && !ai.groundBypass) {
+      this.planParkingStop(car, ai);
+    }
+    let parkingDistance: number | undefined;
+    if (ai.parkingCoordinate !== undefined && !ai.isTurning) {
+      const current = ai.roadType === 'vertical' ? car.y : car.x;
+      parkingDistance = ai.direction === 'south' || ai.direction === 'east'
+        ? ai.parkingCoordinate - current
+        : current - ai.parkingCoordinate;
+      const bayOffset = this.getParkingBayOffset(car, ai);
+      // Signal and start pulling over early enough for the sideways
+      // move, which only happens while rolling forward.
+      const pullOverRoom = Math.abs(bayOffset) / MAX_LANE_SHIFT_SLOPE + 30;
+      if (parkingDistance > 0 && parkingDistance < pullOverRoom + 60 && this.isParkingBayOccupied(car, ai, bayOffset)) {
+        // Someone got there first: drive on rather than pull into them.
+        ai.parkingCoordinate = undefined;
+        if (ai.laneShift?.kind === 'park') ai.laneShift.released = true;
+      } else if (!ai.laneShift && parkingDistance > 0 && parkingDistance < pullOverRoom) {
+        ai.laneShift = { kind: 'park', targetId: '', offset: bayOffset, released: false };
+        car.turnSignal = this.getShiftSignal(ai, bayOffset);
+      }
+      if (ai.laneShift?.kind === 'park' && !ai.laneShift.released) {
+        const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+        const laneCoord = ai.roadType === 'vertical' ? lane.x! : lane.y!;
+        const across = ai.roadType === 'vertical' ? car.x : car.y;
+        if (Math.abs(across - (laneCoord + ai.laneShift.offset)) < 1.5 && Math.abs(car.speed) < 0.4) {
+          this.beginParking(car, ai);
+          return { skip: true, parkingDistance };
+        }
+      }
+      if (parkingDistance < -60) {
+        // Overshot the bay (held up by traffic): give up on this stop.
+        ai.parkingCoordinate = undefined;
+        if (ai.laneShift?.kind === 'park') ai.laneShift.released = true;
+        parkingDistance = undefined;
+      }
+    }
+    return { skip: false, parkingDistance };
+  }
+
+  private updateProgressAndReroute(car: VehicleInstance, ai: NPCAIExtra, delta: number) {
+    const movementSinceLastTick = Math.hypot(car.x - ai.lastX, car.y - ai.lastY);
+    ai.progressTimer = movementSinceLastTick < 0.2 ? ai.progressTimer + delta : 0;
+    ai.rerouteCooldown = Math.max(0, ai.rerouteCooldown - delta);
+    ai.lastX = car.x;
+    ai.lastY = car.y;
+    // Hysteresis: a blocked route may be reconsidered, but not every frame.
+    // This is the traffic equivalent of a driver waiting for the next safe
+    // gap instead of oscillating between two turns.
+    if (
+      ai.progressTimer > 1.4 &&
+      ai.rerouteCooldown <= 0 &&
+      ai.routeSourcePoiId &&
+      ai.routeTargetPoiId
+    ) {
+      const blockedRoadIds = this.npcVehicles
+        .filter((candidate) => candidate.id !== car.id && candidate.isCrashed)
+        .map((candidate) => ai.routeRoadIds[Math.min(ai.routeIndex, Math.max(0, ai.routeRoadIds.length - 1))])
+        .filter((roadId): roadId is string => Boolean(roadId));
+      const alternative = this.cityMap.getRouteBetweenPois(
+        ai.routeSourcePoiId,
+        ai.routeTargetPoiId,
+        blockedRoadIds,
+        (edge) => {
+          const road = this.cityMap.roads.find((candidate) => candidate.id === edge.roadId);
+          if (!road) return 0;
+          const occupancy = this.npcVehicles.filter((candidate) => {
+            if (candidate.id === car.id || candidate.health <= 0) return false;
+            return road.points.some((point) => Math.hypot(candidate.x - point.x, candidate.y - point.y) < 130);
+          }).length;
+          const crashed = this.npcVehicles.some((candidate) =>
+            candidate.id !== car.id && candidate.isCrashed && road.points.some((point) => Math.hypot(candidate.x - point.x, candidate.y - point.y) < 150)
+          );
+          return occupancy * 24 + (crashed ? 12000 : 0);
+        }
+      );
+      if (alternative.length > 0) {
+        ai.routeRoadIds = alternative;
+        ai.routeIndex = 0;
+        ai.rerouteCooldown = 2.2;
+      }
+    }
+  }
+
+  /** 1. Off-Road Recovery: Check if shoved far off the road grid */
+  private recoverOffRoad(s: TrafficStepState) {
+    const { car, ai, delta, cruiseSpeed } = s;
+    let nearestRoadDist = 9999;
+    let nearestIsVert = true;
+    let nearestCoord = this.gridX[0];
+
+    for (const gx of this.gridX) {
+      const d = Math.abs(car.x - gx);
+      if (d < nearestRoadDist) {
+        nearestRoadDist = d;
+        nearestIsVert = true;
+        nearestCoord = gx;
+      }
+    }
+    for (const gy of this.gridY) {
+      const d = Math.abs(car.y - gy);
+      if (d < nearestRoadDist) {
+        nearestRoadDist = d;
+        nearestIsVert = false;
+        nearestCoord = gy;
+      }
+    }
+
+    if (nearestRoadDist > 110 && !ai.groundBypass) {
+      ai.offroadTimer += delta;
+      if (ai.offroadTimer > 2.0) {
+        // Clean respawn back onto nearest road lane
+        ai.offroadTimer = 0;
+        ai.isTurning = false;
+        ai.roadType = nearestIsVert ? 'vertical' : 'horizontal';
+        ai.roadCoord = nearestCoord;
+        ai.direction = nearestIsVert ? 'south' : 'east';
+        const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+        if (nearestIsVert) {
+          car.x = lane.x!;
+        } else {
+          car.y = lane.y!;
+        }
+        car.angle = lane.angle;
+        car.speed = cruiseSpeed;
+      }
+    } else {
+      ai.offroadTimer = 0;
+    }
+  }
+
+  /** 2. Emergency Siren Yielding */
+  private applySirenYield(s: TrafficStepState) {
+    const { car, playerVehicle, sirenActive } = s;
+    if (sirenActive && playerVehicle && !car.isSiren) {
+      const distToEmergency = Math.hypot(playerVehicle.x - car.x, playerVehicle.y - car.y);
+      if (distToEmergency < 260) {
+        s.targetSpeed *= 0.35;
+      }
+    }
+  }
+
+  /** 3. Traffic Light Stop Detection (Before intersection) */
+  private detectTrafficLightStop(s: TrafficStepState) {
+    const { car, ai } = s;
+    // 3. Traffic Light Stop Detection (Before intersection)
+    // The old 40-95px window was shorter than a full braking distance at
+    // cruise speed. NPCs could therefore leave the detection window while
+    // still moving and enter a red intersection.
+    if (!car.isSiren && !ai.isTurning) {
+      for (const inter of this.cityMap.intersections) {
+        if (inter.trafficControlled === false) continue;
+        // Once the car has entered this junction, it must clear it even if
+        // the new direction is red after a turn. Reapplying that signal
+        // clamps a turning car back to the old stop line across the lanes.
+        if (ai.lastIntersectionId === inter.id) continue;
+        let distAxis = 9999;
+        let lightState: 'red' | 'yellow' | 'green' = 'green';
+
+        // Two lanes per direction place the inner lane farther from the
+        // road center. Check the road corridor, not only the old single
+        // lane center, otherwise the second lane would ignore the light.
+        if (ai.roadType === 'vertical' && Math.abs(car.x - inter.x) < 110) {
+          if (ai.direction === 'south') {
+            distAxis = inter.y - car.y; // Approaching from North (above)
+            if (distAxis > 0 && distAxis < 230) {
+              const tl = this.cityMap.trafficLights.find(
+                (t) => t.intersectionId === inter.id && t.direction === 'north'
+              );
+              if (tl) lightState = tl.state;
+            }
+          } else if (ai.direction === 'north') {
+            distAxis = car.y - inter.y; // Approaching from South (below)
+            if (distAxis > 0 && distAxis < 230) {
+              const tl = this.cityMap.trafficLights.find(
+                (t) => t.intersectionId === inter.id && t.direction === 'south'
+              );
+              if (tl) lightState = tl.state;
+            }
+          }
+        } else if (ai.roadType === 'horizontal' && Math.abs(car.y - inter.y) < 110) {
+          if (ai.direction === 'east') {
+            distAxis = inter.x - car.x; // Approaching from West (left)
+            if (distAxis > 0 && distAxis < 230) {
+              const tl = this.cityMap.trafficLights.find(
+                (t) => t.intersectionId === inter.id && t.direction === 'west'
+              );
+              if (tl) lightState = tl.state;
+            }
+          } else if (ai.direction === 'west') {
+            distAxis = car.x - inter.x; // Approaching from East (right)
+            if (distAxis > 0 && distAxis < 230) {
+              const tl = this.cityMap.trafficLights.find(
+                (t) => t.intersectionId === inter.id && t.direction === 'east'
+              );
+              if (tl) lightState = tl.state;
+            }
+          }
+        }
+
+        if (lightState === 'red' || lightState === 'yellow') {
+          s.shouldStop = true;
+          s.waitingForTrafficLight = true;
+          s.stopLineIntersection = inter;
+          break;
+        }
+      }
+    }
+  }
+
+  /** 4. Intersection Conflict Avoidance */
+  private applyIntersectionYield(s: TrafficStepState) {
+    const { car, ai } = s;
+    // 4. Intersection Conflict Avoidance
+    // Traffic lights control normal flow, but cars can still arrive during
+    // phase changes or while another vehicle is completing a turn. Reserve
+    // the crossing with a deterministic priority so perpendicular NPCs do
+    // not enter the same junction at the same time.
+    if (this.shouldYieldAtIntersection(car, ai, s.shouldStop)) {
+      s.shouldStop = true;
+      const activeIntersection = this.getActiveIntersection(car, ai);
+      s.stopLineIntersection = activeIntersection?.inter || s.stopLineIntersection;
+    }
+  }
+
+  /** 5. Obstacle / Vehicle Distance Safe Braking */
+  private scanObstacles(s: TrafficStepState) {
+    const { car, ai, config, playerVehicle } = s;
+    // 5. Obstacle / Vehicle Distance Safe Braking
+                s.activeIntersection = this.getActiveIntersection(car, ai);
+    if (!ai.isTurning) {
+      // Look as far ahead as this car needs to stop: a fixed short range
+      // left a car at cruise speed short of braking room behind a queue.
+      const scanRange = Math.max(220, (60 * Math.max(0, car.speed) ** 2) / (2 * getPlanningBraking(config)) + 80);
+      const allObstacles = this.vehicleIndex.queryRadius(car.x, car.y, scanRange);
+      if (playerVehicle && Math.hypot(playerVehicle.x - car.x, playerVehicle.y - car.y) <= scanRange) {
+        allObstacles.push(playerVehicle);
+      }
+      // The scan reacts to the first leader it finds, so it must be the
+      // nearest one; the spatial hash returns neighbours in cell order.
+      allObstacles.sort((first, second) =>
+        Math.hypot(first.x - car.x, first.y - car.y) - Math.hypot(second.x - car.x, second.y - car.y)
+      );
+      for (const other of allObstacles) {
+        if (other.id === car.id) continue;
+        if (!other.isPlayer && (other.health <= 0 || other.isCrashed)) continue;
+        // Mid lane shift, only bodies that actually overlap across the
+        // lane are in the way; the vehicle being passed is handled by
+        // controlBypass.
+        if (ai.laneShift && (other.id === ai.laneShift.targetId || !this.overlapsAcross(car, ai, other))) continue;
+
+        // Perpendicular cars are governed by the intersection reservation
+        // system. Treating them as a same-lane obstacle here made a car at
+        // the stop line brake for a vehicle crossing in front of it, which
+        // could freeze both approaches for an entire light cycle.
+        const otherAi = other.isPlayer ? undefined : this.aiData.get(other.id);
+        const sameTrafficLane = Boolean(
+          otherAi && this.areSameTrafficLane(ai, otherAi)
+        ) || Boolean(
+          other.isPlayer && Math.cos(other.angle - car.angle) > 0.35
+        );
+        if (!sameTrafficLane) {
+          // An oncoming car waiting in its own lane on this same road -
+          // going straight, not turning - crosses nobody's path. Treating
+          // it as a junction conflict let an oncoming queue lock this
+          // approach (and, at road ends, deadlock both directions).
+          const oncomingSameRoad = Boolean(
+            otherAi && !otherAi.isTurning && !ai.isTurning &&
+              otherAi.roadType === ai.roadType &&
+              otherAi.roadCoord === ai.roadCoord &&
+              otherAi.direction !== ai.direction
+          );
+          const otherInConflictZone = Boolean(
+            !oncomingSameRoad &&
+            s.activeIntersection &&
+            otherAi &&
+            s.activeIntersection.approachDistance > -20 &&
+            Math.hypot(other.x - s.activeIntersection.inter.x, other.y - s.activeIntersection.inter.y) < 105 &&
+            Math.hypot(other.x - car.x, other.y - car.y) < 145 &&
+            Math.abs(other.speed) < 1.0
+          );
+          if (otherInConflictZone) {
+            s.blockedByTraffic = true;
+            s.shouldStop = true;
+            s.stopLineIntersection = s.activeIntersection!.inter;
+          }
+          continue;
+        }
+
+          const dx = other.x - car.x;
+          const dy = other.y - car.y;
+          const dist = Math.hypot(dx, dy);
+
+        if (dist < scanRange && dist > 1) {
+          const forwardX = Math.cos(car.angle);
+          const forwardY = Math.sin(car.angle);
+          const dot = (dx * forwardX + dy * forwardY) / dist;
+          const targetLane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+          const playerInSameLane = !other.isPlayer || (
+            ai.roadType === 'vertical'
+              ? Math.abs(other.x - targetLane.x!) < 58
+              : Math.abs(other.y - targetLane.y!) < 58
+          );
+
+          if (dot > 0.82 && playerInSameLane) {
+            const otherConfig = VEHICLE_CONFIGS[other.type] || VEHICLE_CONFIGS.sedan;
+            // Bumper-to-bumper queue gap. The NPC value used to be shorter
+            // than a car (bodies overlapping), so this snap and the spacing
+            // pass (which wants half-lengths + 8) fought every frame.
+            // Plus a margin that grows with speed: drivers keep more room
+            // the faster they go, so a leader braking hard does not leave
+            // the follower nowhere to stop.
+            const safeFollowingDistance = other.isPlayer
+              ? (config.length + otherConfig.length) * 0.5 + 24
+              : (config.length + otherConfig.length) * 0.5 + 12 + Math.max(0, car.speed) * 4;
+            // A player closing in hard enough to count as a hit (physics.ts
+            // uses the same 5.5 threshold to trigger crash damage) should
+            // land one - not get dodged by the AI teleporting itself to a
+            // clean gap every step, which made the player unable to ever
+            // actually hit a car ahead of it.
+            const isPlayerRam = other.isPlayer && TrafficAI.isClosingFast(other, car);
+            if (dist < safeFollowingDistance && !isPlayerRam) {
+              if (other.isPlayer) s.blockedByPlayer = true;
+              s.blockedObstacle = other;
+              if (other.isPlayer) {
+                s.targetSpeed = Math.min(s.targetSpeed, Math.max(0, other.speed * 0.92));
+              } else {
+                // Inside the queue gap: stop hard. No position override -
+                // teleporting the follower to the gap could jump it a car
+                // length or more, and any residual overlap is the spacing
+                // pass's job.
+                s.shouldStop = true;
+                if (car.speed > 0.5) s.emergencyBrake = true;
+              }
+              if (
+                s.activeIntersection &&
+                s.activeIntersection.approachDistance > -20 &&
+                Math.hypot(other.x - s.activeIntersection.inter.x, other.y - s.activeIntersection.inter.y) < 105 &&
+                Math.abs(other.speed) < 1.0
+              ) {
+                s.blockedByTraffic = true;
+              }
+              if (dist < 26 && !car.isHonking && Math.random() < 0.04) {
+                car.isHonking = true;
+                setTimeout(() => {
+                  car.isHonking = false;
+                }, 500);
+              }
+            } else if (!isPlayerRam) {
+              // Follow on a stopping curve: match the leader's speed when
+              // close, and only as fast as can still stop at the queue gap.
+              const leaderSpeed = Math.max(0, other.speed || 0);
+              const room = dist - safeFollowingDistance - Math.max(0, car.speed);
+              // Match the leader exactly: a fraction of its speed compounds
+              // down a platoon and slowed every queue behind the first car.
+              s.targetSpeed = Math.min(s.targetSpeed, leaderSpeed + getStoppingCurveSpeed(config, room));
+              const closingSpeed = Math.max(0, car.speed - leaderSpeed);
+              if (closingSpeed > 0.5 && room < (60 * closingSpeed ** 2) / (2 * config.braking * 0.72)) s.emergencyBrake = true;
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  private applyPlayerAvoidance(s: TrafficStepState) {
+    const { car, ai, config, playerVehicle } = s;
+    // The player can stop inside the conflict zone and is not required to
+    // follow NPC lane rules. After a short wait, use a safe low-speed ground
+    // detour instead of making the whole approach queue forever.
+    const playerBlocksActiveIntersection = Boolean(
+      !ai.isTurning &&
+      s.activeIntersection &&
+      playerVehicle &&
+      !playerVehicle.isCrashed &&
+      Math.abs(playerVehicle.speed) < 0.8 &&
+      s.activeIntersection.approachDistance > -20 &&
+      Math.hypot(playerVehicle.x - s.activeIntersection.inter.x, playerVehicle.y - s.activeIntersection.inter.y) < 120
+    );
+    if (playerBlocksActiveIntersection) {
+      s.blockedByPlayer = true;
+      s.shouldStop = true;
+      s.stopLineIntersection = s.activeIntersection!.inter;
+    }
+
+    // Dedicated player following controller. It works independently of the
+    // short-radius obstacle scan, so a stopped player is caught early enough
+    // for the NPC to settle behind the bumper rather than tap it first.
+    if (ai.laneShift?.kind === 'evade' && !ai.laneShift.released && (!playerVehicle || playerVehicle.id !== ai.laneShift.targetId)) {
+      ai.laneShift.released = true;
+    }
+    if (playerVehicle && !ai.isTurning) {
+      const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+      const playerDx = playerVehicle.x - car.x;
+      const playerDy = playerVehicle.y - car.y;
+      // Judge the player in the lane's frame, not the body's: mid-swerve
+      // the body is yawed, which would swing a head-on threat out of the
+      // "same lane" window and cancel the braking.
+      const forwardX = Math.cos(lane.angle);
+      const forwardY = Math.sin(lane.angle);
+      const aheadDistance = playerDx * forwardX + playerDy * forwardY;
+      const lateralDistance = Math.abs(playerDx * -forwardY + playerDy * forwardX);
+      const sameLane = ai.roadType === 'vertical'
+        ? Math.abs(playerVehicle.x - lane.x!) < 58
+        : Math.abs(playerVehicle.y - lane.y!) < 58;
+      const headingOpposition = Math.cos(playerVehicle.angle - lane.angle);
+      const isHeadOnThreat = sameLane && aheadDistance > 0 && aheadDistance < 240 && lateralDistance < 58 && headingOpposition < -0.65;
+
+      if (isHeadOnThreat) {
+        // Emergency response: full braking plus, room permitting, one
+        // committed swerve toward the kerb. Contact, if it still happens,
+        // is left to physics.
+        s.targetSpeed = 0;
+        s.shouldStop = true;
+        s.emergencyBrake = true;
+        s.blockedByPlayer = true;
+        if (!ai.laneShift) this.beginEvasion(car, ai, playerVehicle);
+      }
+      if (ai.laneShift?.kind === 'evade' && !ai.laneShift.released && ai.laneShift.targetId === playerVehicle.id) {
+        // Hold the swerve until the threat has passed alongside or turned
+        // away, then ease back into the lane.
+        const threatPassed = aheadDistance < -(config.length + (VEHICLE_CONFIGS[playerVehicle.type] || VEHICLE_CONFIGS.sedan).length) * 0.5;
+        if (threatPassed || (!isHeadOnThreat && aheadDistance > 260) || headingOpposition > -0.3) {
+          ai.laneShift.released = true;
+        }
+      }
+
+      const playerConfig = VEHICLE_CONFIGS[playerVehicle.type] || VEHICLE_CONFIGS.sedan;
+      const safeGap = (config.length + playerConfig.length) * 0.5 + 24;
+      const stoppingDistance = (60 * Math.max(0, car.speed) ** 2) / (2 * getPlanningBraking(config));
+      const followRange = Math.max(210, safeGap + stoppingDistance + 40);
+      const playerClosingFast = TrafficAI.isClosingFast(playerVehicle, car);
+      // Passing or swerving past the player: following rules do not apply
+      // once the bodies no longer overlap across the lane.
+      const followPlayer = !(ai.laneShift && (
+        (ai.laneShift.kind === 'bypass' && ai.laneShift.targetId === playerVehicle.id && !ai.laneShift.released) ||
+        !this.overlapsAcross(car, ai, playerVehicle)
+      ));
+
+      if (followPlayer && !isHeadOnThreat && !playerClosingFast && sameLane && aheadDistance > 0 && aheadDistance < followRange && lateralDistance < 58) {
+        // Brake along a stopping curve: the fastest speed from which
+        // service braking can still settle at safeGap behind the player.
+        // Seeing the player only at the old fixed 210 range left a car at
+        // cruise speed several hundred units short of the room it needs
+        // to stop, so it ploughed into a stopped player. This is a speed
+        // target only, so following a moving player stays smooth.
+        const room = aheadDistance - safeGap - Math.max(0, car.speed);
+        s.targetSpeed = Math.min(s.targetSpeed, Math.max(0, playerVehicle.speed * 0.92) + getStoppingCurveSpeed(config, room));
+        // Closing on a slower player too fast for service braking to stop
+        // in the room left: stand on the brake, as a driver would.
+        const closingSpeed = Math.max(0, car.speed - Math.max(0, playerVehicle.speed));
+        const serviceStoppingDistance = (60 * closingSpeed ** 2) / (2 * config.braking * 0.72);
+        if (closingSpeed > 0.5 && room < serviceStoppingDistance) s.emergencyBrake = true;
+      }
+
+      if (sameLane && aheadDistance < 0 && aheadDistance > -200 && lateralDistance < 58 && playerClosingFast) {
+        // Rammed from behind: a real driver cannot dodge sideways in time.
+        // Lean on the horn and keep driving rather than braking into it.
+        TrafficAI.honk(car, 700);
+      }
+
+      if (followPlayer && !isHeadOnThreat && sameLane && aheadDistance > 0 && aheadDistance < 210 && lateralDistance < 58) {
+        if (playerClosingFast) {
+          // The player is backing into the NPC. There is nowhere sensible
+          // to swerve to from a standstill-speed queue: sound the horn,
+          // stop, and leave any contact to physics.
+          s.targetSpeed = 0;
+          s.shouldStop = true;
+          s.blockedByPlayer = true;
+          TrafficAI.honk(car, 700);
+        } else {
+          s.blockedByPlayer = true;
+          s.blockedObstacle = playerVehicle;
+          // One frame's worth of coasting at the car's current speed can
+          // cross straight through a gap that still looked safe when this
+          // frame started (world units move ~car.speed per frame).
+          const projectedAheadDistance = aheadDistance - Math.max(0, car.speed);
+          if (projectedAheadDistance <= safeGap && Math.abs(playerVehicle.speed) < 0.5) {
+            // Last resort for a stationary player only, e.g. a car that
+            // spawned or turned in too close to stop on the curve above.
+            // A moving player is never snapped to, so the NPC cannot read
+            // as glued to their bumper.
+            s.shouldStop = true;
+            car.x = playerVehicle.x - forwardX * safeGap;
+            car.y = playerVehicle.y - forwardY * safeGap;
+            car.speed = 0;
+          }
+        }
+      }
+    }
+  }
+
+  /** True when a ground bypass started and the car is done for this tick. */
+  private startBypassesWhenBlocked(s: TrafficStepState): boolean {
+    const { car, ai, playerVehicle } = s;
+    if (s.blockedObstacle && !s.activeIntersection && ai.progressTimer > 0.45) {
+      this.startBypass(car, ai, s.blockedObstacle, playerVehicle);
+    }
+    if (s.blockedByPlayer && s.activeIntersection && ai.progressTimer > 2.5) {
+      if (this.startGroundBypass(car, ai, s.activeIntersection.inter)) return true;
+    }
+    if (s.blockedByTraffic && s.activeIntersection && ai.progressTimer > 3.5) {
+      if (this.startGroundBypass(car, ai, s.activeIntersection.inter)) return true;
+    }
+    return false;
+  }
+
+  /** Stop-line clamp, then 6. Pedestrian Safety Braking */
+  private holdStopLineAndYieldToPedestrians(s: TrafficStepState) {
+    const { car, ai } = s;
+    // Braking alone is not enough when a car reaches a stop line at the
+    // end of a frame. Clamp its centre behind the line so a queue never
+    // waits on a crosswalk or in the conflict zone.
+    if (s.shouldStop && s.stopLineIntersection && !ai.isTurning) {
+      this.holdAtStopLine(car, ai, s.stopLineIntersection);
+      car.speed = 0;
+    }
+
+    // 6. Pedestrian Safety Braking
+    for (const ped of this.pedestrianIndex.queryRadius(car.x, car.y, 55)) {
+      if (ped.state === 'ragdoll') continue;
+      const pdx = ped.x - car.x;
+      const pdy = ped.y - car.y;
+      const pDist = Math.hypot(pdx, pdy);
+
+      if (pDist < 50) {
+        const forwardX = Math.cos(car.angle);
+        const forwardY = Math.sin(car.angle);
+        const dot = (pdx * forwardX + pdy * forwardY) / pDist;
+
+        if (dot > 0.8) {
+          s.shouldStop = true;
+          break;
+        }
+      }
+    }
+  }
+
+  /** Stuck recovery. True means the car is done for this tick. */
+  private recoverFromDeadlock(s: TrafficStepState): boolean {
+    const { car, ai, delta } = s;
+    // Recover from a genuine deadlock without breaking a normal red-light
+    // queue. A traffic phase is shorter than this timeout, so a car that has
+    // waited through a full phase is safe to re-seed behind the stop line.
+    // Every other reader of cityMap.intersections filters out uncontrolled
+    // landmarks (roundabouts, T-junctions) since NPCs never queue at them;
+    // this one didn't, so a map with more landmark markers than signalled
+    // crossings made most of the road network "near an intersection" and
+    // gave cars a 12s stuck tolerance almost everywhere instead of 2.5s.
+    const nearIntersection = this.cityMap.intersections.some(
+      (inter) => inter.trafficControlled !== false && Math.hypot(inter.x - car.x, inter.y - car.y) < 150
+    );
+    if (ai.progressTimer > 0.75 && !ai.isTurning) {
+      ai.stuckTimer += delta;
+      const stuckLimit = nearIntersection ? 12 : 2.5;
+      if (
+        ai.progressTimer > stuckLimit &&
+        (!s.waitingForTrafficLight || ai.progressTimer > 18)
+      ) {
+        ai.stuckTimer = 0;
+        if (ai.laneShift) {
+          // Never snap a car that is beside an obstacle back into its
+          // lane; drop the manoeuvre and let it ease back on its own.
+          ai.laneShift.released = true;
+          ai.laneShift.reversing = false;
+          ai.progressTimer = 0;
+          return true;
+        }
+        const activeIntersection = this.getActiveIntersection(car, ai);
+        if (activeIntersection) {
+          const ownerId = this.intersectionReservations.get(activeIntersection.inter.id);
+          if (ownerId && ownerId !== car.id) {
+            const owner = this.npcVehicles.find((candidate) => candidate.id === ownerId && candidate.health > 0);
+            const ownerAi = owner ? this.aiData.get(owner.id) : undefined;
+            const ownerInJunction = Boolean(
+              owner && ownerAi &&
+                ((ownerAi.isTurning && ownerAi.lastIntersectionId === activeIntersection.inter.id) ||
+                  Math.hypot(owner.x - activeIntersection.inter.x, owner.y - activeIntersection.inter.y) < 60)
+            );
+
+            const ownerBlocked = Boolean(owner && Math.abs(owner.speed) <= 0.6);
+            if (ownerInJunction && !ownerBlocked && ai.progressTimer < stuckLimit) {
+              ai.stuckTimer = 11.5;
+              return true;
+            }
+            // If the reservation owner itself is stopped in the conflict
+            // zone, release it so one vehicle can escape instead of making
+            // both approaches wait forever.
+            this.intersectionReservations.delete(activeIntersection.inter.id);
+            this.intersectionReservationAge.delete(activeIntersection.inter.id);
+          }
+        }
+
+        const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+        if (ai.roadType === 'vertical') car.x = lane.x!;
+        else car.y = lane.y!;
+        // Recovery may realign the car to its lane, but must not teleport it
+        // backward; that rollback looked like a sudden position snap.
+        car.angle = lane.angle;
+        // Speed is left to the integrator: setting it outright launched a
+        // stationary car straight to cruise speed in one frame.
+        ai.progressTimer = 0;
+        ai.stuckTimer = 0;
+        ai.lastX = car.x;
+        ai.lastY = car.y;
+      }
+    } else {
+      ai.stuckTimer = 0;
+    }
+    return false;
+  }
+
+  /** 7. Intersection Turning Navigation & Lane Handover */
+  private startIntersectionTurn(s: TrafficStepState) {
+    const { car, ai } = s;
+    // 7. Intersection Turning Navigation & Lane Handover
+    if (!ai.isTurning && !s.shouldStop) {
+      for (const inter of this.cityMap.intersections) {
+        if (inter.trafficControlled === false) continue;
+        const dInter = Math.hypot(inter.x - car.x, inter.y - car.y);
+
+        // Check if right at intersection entrance
+        if (dInter < 116 && ai.lastIntersectionId !== inter.id) {
+          ai.lastIntersectionId = inter.id;
+
+          const routeTurn = this.getRouteTurn(ai, inter);
+          const roll = routeTurn === null ? Math.random() : routeTurn ? 0.1 : 0.5;
+          if (roll < 0.32) {
+            // Decide Turn: Left or Right
+            const isRightTurn = roll < 0.16;
+            const occupiedByTurningNpc = this.npcVehicles.some((other) => {
+              if (other.id === car.id || other.health <= 0 || other.isCrashed) return false;
+              const otherAi = this.aiData.get(other.id);
+              return Boolean(
+                otherAi?.isTurning &&
+                  otherAi.lastIntersectionId === inter.id &&
+                  Math.hypot(other.x - inter.x, other.y - inter.y) < 180
+              );
+            });
+            const reservedByAnotherNpc = this.intersectionReservations.get(inter.id);
+            if (occupiedByTurningNpc || (reservedByAnotherNpc && reservedByAnotherNpc !== car.id)) {
+              // Never start a second Bezier turn in the same conflict zone.
+              // Positional spacing cannot stabilize two perpendicular paths;
+              // yielding before the arc prevents the visible orbit/dance.
+              s.shouldStop = true;
+              s.targetSpeed = 0;
+              ai.lastIntersectionId = undefined;
+              break;
+            }
+            const turnResult = this.calculateIntersectionTurn(
+              inter,
+              ai.roadType,
+              ai.direction,
+              isRightTurn,
+              ai.laneIndex
+            );
+
+            if (turnResult) {
+              ai.isTurning = true;
+              ai.turnProgress = 0;
+              ai.turnStartPos = { x: car.x, y: car.y };
+              ai.turnEndPos = turnResult.endPos;
+              ai.turnControlPos = turnResult.controlPos;
+              ai.turnStartAngle = car.angle;
+              ai.turnTargetAngle = turnResult.targetAngle;
+              ai.targetRoadCoord = turnResult.targetRoadCoord;
+              ai.targetDirection = turnResult.targetDirection;
+              car.turnSignal = isRightTurn ? 'right' : 'left';
+              this.intersectionReservations.set(inter.id, car.id);
+              this.intersectionReservationAge.set(inter.id, 0);
+              // Commit to the turn before the car reaches the Bezier arc,
+              // giving the normal brake integrator time to shed speed.
+              s.targetSpeed = Math.min(s.targetSpeed, 8);
+            }
+          } else {
+            // Straight
+            car.turnSignal = 'none';
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  /** 8. Execute Smooth Bezier Intersection Turn */
+  private executeIntersectionTurn(s: TrafficStepState) {
+    const { car, ai, delta } = s;
+    // 8. Execute Smooth Bezier Intersection Turn
+    if (ai.isTurning && ai.turnStartPos && ai.turnEndPos && ai.turnControlPos) {
+      // ~23 km/h on the tight city turn; the same cap governs every model
+      // so buses and sport coupes do not slide around corners alike.
+      s.targetSpeed = Math.min(s.targetSpeed, 6.5);
+      ai.turnProgress += Math.max(0.012, (car.speed * 0.12) * delta);
+
+      if (ai.turnProgress >= 1.0) {
+        // Completed turn: transfer directly to destination lane
+        ai.isTurning = false;
+        car.x = ai.turnEndPos.x;
+        car.y = ai.turnEndPos.y;
+        car.angle = ai.turnTargetAngle;
+        car.turnSignal = 'none';
+
+        if (ai.isUTurn) {
+          ai.isUTurn = false;
+          ai.direction = ai.targetDirection;
+        } else {
+          ai.roadType = ai.roadType === 'vertical' ? 'horizontal' : 'vertical';
+          ai.roadCoord = ai.targetRoadCoord;
+          ai.direction = ai.targetDirection;
+          // A parking stop planned on the previous road means nothing here.
+          ai.parkingCoordinate = undefined;
+          ai.routeIndex = Math.min(ai.routeRoadIds.length, ai.routeIndex + 1);
+          if (ai.routeIndex >= ai.routeRoadIds.length - 1 && ai.routeTargetPoiId) {
+            const nextPoi = this.cityMap.pois[(Number(car.id.replace(/\D/g, '')) + ai.routeIndex + 3) % this.cityMap.pois.length];
+            if (nextPoi) {
+              ai.routeSourcePoiId = ai.routeTargetPoiId;
+              ai.routeTargetPoiId = nextPoi.id;
+              ai.routeRoadIds = this.cityMap.getRouteBetweenPois(ai.routeSourcePoiId, ai.routeTargetPoiId);
+              ai.routeIndex = 0;
+            }
+          }
+        }
+      } else {
+        // Quadratic Bezier Position Interpolation
+        const t = ai.turnProgress;
+        const u = 1 - t;
+        const p0 = ai.turnStartPos;
+        const p1 = ai.turnControlPos;
+        const p2 = ai.turnEndPos;
+
+        car.x = u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x;
+        car.y = u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y;
+
+        // Angular interpolation with wrap-around safety
+        const diff = Math.atan2(
+          Math.sin(ai.turnTargetAngle - ai.turnStartAngle),
+          Math.cos(ai.turnTargetAngle - ai.turnStartAngle)
+        );
+        car.angle = ai.turnStartAngle + diff * t;
+      }
+    }
+  }
+
+  private completeTurnAndClearIntersection(s: TrafficStepState) {
+    const { car, ai } = s;
+    // Defensive turn completion: a contact correction or an interrupted
+    // frame must never leave an AI record with progress past 1.0 while the
+    // car is still marked as turning. Such a record skips normal movement
+    // forever and looks like a parked car at the corner.
+    if (ai.isTurning && ai.turnProgress >= 1) {
+      ai.isTurning = false;
+      if (ai.turnEndPos) {
+        car.x = ai.turnEndPos.x;
+        car.y = ai.turnEndPos.y;
+      }
+      car.angle = ai.turnTargetAngle;
+      car.turnSignal = 'none';
+      if (ai.isUTurn) {
+        ai.isUTurn = false;
+      } else {
+        ai.roadType = ai.roadType === 'vertical' ? 'horizontal' : 'vertical';
+        ai.roadCoord = ai.targetRoadCoord;
+        ai.parkingCoordinate = undefined;
+      }
+      ai.direction = ai.targetDirection;
+    }
+
+    // Clear intersection trigger once safely past
+    if (ai.lastIntersectionId && !ai.isTurning) {
+      const inter = this.cityMap.intersections.find((i) => i.id === ai.lastIntersectionId);
+      if (inter && Math.hypot(inter.x - car.x, inter.y - car.y) > inter.size / 2 + CROSSWALK_DEPTH + 24) {
+        ai.lastIntersectionId = undefined;
+      }
+    }
+  }
+
+  private limitSpeedForParkingAndRoadEnd(s: TrafficStepState) {
+    const { car, ai, config } = s;
+    if (ai.laneShift?.kind === 'park' && !ai.laneShift.released && s.parkingDistance !== undefined) {
+      // Roll to a stop at the bay, slowly enough to complete the pull-in.
+      s.targetSpeed = Math.min(s.targetSpeed, 1.2 + getStoppingCurveSpeed(config, s.parkingDistance));
+      const lane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+      const across = ai.roadType === 'vertical' ? car.x : car.y;
+      const laneCoord = ai.roadType === 'vertical' ? lane.x! : lane.y!;
+      if (Math.abs(across - (laneCoord + ai.laneShift.offset)) < 1.5) s.shouldStop = true;
+    }
+
+    // Approaching the capped end of an arterial: slow to a crawl on a
+    // stopping curve so the turnaround below happens at walking pace. At
+    // cruise speed the lane-keeping controller swung the U-turn wide, past
+    // the end of the asphalt, and the spacing pass shoved the queue behind
+    // it further off the road.
+    if (!ai.isTurning) {
+      const roadEndDistance = this.getRoadEndDistance(car, ai);
+      if (roadEndDistance !== undefined) {
+        const room = roadEndDistance - ROAD_END_TURN_DISTANCE;
+        s.targetSpeed = Math.min(s.targetSpeed, ROAD_END_CRAWL_SPEED + getStoppingCurveSpeed(config, room));
+        // Too fast to make the turn point on service braking: brake hard
+        // rather than sail past the end of the asphalt.
+        const excess = Math.max(0, car.speed - ROAD_END_CRAWL_SPEED);
+        if (excess > 0.5 && room < (60 * excess ** 2) / (2 * config.braking * 0.72)) s.emergencyBrake = true;
+        // At the turn point with the arc occupied: wait for a gap.
+        if (room < 4 && !this.isRoadEndUTurnClear(car, this.planRoadEndUTurn(car, ai))) s.shouldStop = true;
+      }
+    }
+  }
+
+  private applyBypassControl(s: TrafficStepState): boolean {
+    const { car, ai, playerVehicle, cruiseSpeed } = s;
+    let reverseForRoom = false;
+    if (ai.laneShift?.kind === 'bypass' && !ai.laneShift.released && !ai.isTurning) {
+      const bypassControl = this.controlBypass(car, ai, cruiseSpeed, playerVehicle);
+      if (bypassControl === 'reverse') reverseForRoom = true;
+      else s.targetSpeed = Math.min(s.targetSpeed, bypassControl);
+    }
+    return reverseForRoom;
+  }
+
+  /** 9. Speed Integration. */
+  private integrateSpeed(s: TrafficStepState, reverseForRoom: boolean) {
+    const { car, config, delta } = s;
+    const speedBeforeIntegration = car.speed;
+    if (reverseForRoom && !s.shouldStop) {
+      // Creep back at walking pace to make room to pull out.
+      car.speed = Math.max(-BYPASS_REVERSE_SPEED, integrateVehicleSpeed(car.speed, config, { reverse: true }, delta));
+    } else {
+      car.speed = integrateVehicleSpeed(car.speed, config, s.emergencyBrake
+        ? { brake: true }
+        : { targetSpeed: s.shouldStop ? 0 : s.targetSpeed }, delta);
+    }
+    car.isBraking = s.shouldStop || car.speed < speedBeforeIntegration - 0.01;
+    car.isReversing = car.speed < -0.3;
+  }
+
+  /** 10. Straight Road Driving & Active Lane-Centering */
+  private driveStraightOrShift(s: TrafficStepState) {
+    const { car, ai, delta } = s;
+    if (!ai.isTurning && ai.laneShift) {
+      this.driveLaneShift(car, ai, delta);
+    } else if (!ai.isTurning) {
+      const targetLane = this.getTargetLane(ai.roadType, ai.roadCoord, ai.direction, ai.laneIndex);
+
+      // Integrate forward motion along current heading
+      const vx = Math.cos(car.angle) * car.speed;
+      const vy = Math.sin(car.angle) * car.speed;
+      car.x += vx * 60 * delta;
+      car.y += vy * 60 * delta;
+
+      // Active Lane Keeping Controller
+      if (ai.roadType === 'vertical') {
+        // Align X to lane center
+        car.x += (targetLane.x! - car.x) * Math.min(1.0, 4.0 * delta);
+        // Align heading
+        const diff = Math.atan2(Math.sin(targetLane.angle - car.angle), Math.cos(targetLane.angle - car.angle));
+        car.angle += diff * Math.min(1.0, 4.8 * delta);
+      } else {
+        // Align Y to lane center
+        car.y += (targetLane.y! - car.y) * Math.min(1.0, 4.0 * delta);
+        // Align heading
+        const diff = Math.atan2(Math.sin(targetLane.angle - car.angle), Math.cos(targetLane.angle - car.angle));
+        car.angle += diff * Math.min(1.0, 4.8 * delta);
+      }
+    }
+  }
+
+  private startRoadEndUTurnIfNeeded(s: TrafficStepState) {
+    const { car, ai } = s;
+    if (!ai.isTurning) {
+      const roadEndDistance = this.getRoadEndDistance(car, ai);
+      if (roadEndDistance !== undefined && roadEndDistance < ROAD_END_TURN_DISTANCE) {
+        const plan = this.planRoadEndUTurn(car, ai);
+        if (this.isRoadEndUTurnClear(car, plan)) this.beginRoadEndUTurn(car, ai, plan);
+      }
+    }
+  }
+
 
   // Calculate Turn Path through Intersection
   private calculateIntersectionTurn(

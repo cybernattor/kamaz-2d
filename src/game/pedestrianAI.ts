@@ -1,7 +1,7 @@
 import { Pedestrian, VehicleInstance } from '../types';
 import { CityMap, CROSSWALK_DEPTH, WORLD_SIZE } from './cityMap';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
-import type { NPCAIExtra, TrafficDirection } from './trafficAI';
+import type { NPCAIExtra, TrafficDirection } from './trafficTypes';
 
 /** Gap a dodging pedestrian keeps from a car body, beyond its contact box. */
 const PEDESTRIAN_DODGE_GAP = 14;
