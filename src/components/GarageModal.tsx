@@ -1,88 +1,76 @@
 import React, { useState } from 'react';
-import { VehicleCategory, VehicleConfig } from '../types';
+import { VehicleCategory } from '../types';
 import { VEHICLE_CONFIGS } from '../game/vehicleConfigs';
-import { X, Check, Gauge, Shield, Zap, Package, Sparkles } from 'lucide-react';
+import { Check } from 'lucide-react';
+import { MenuPage } from './MenuPage';
+import { MenuTab } from './MenuTabBar';
+import { PRIMARY_BTN, ROW, ROW_ACTIVE, ROW_IDLE, SECTION_TITLE } from './ui';
 
 interface GarageModalProps {
   currentVehicleType: VehicleCategory;
   currentColor: string;
+  economy: boolean;
+  multiplayer: boolean;
   onSelectVehicle: (type: VehicleCategory, color: string) => void;
+  onSelectTab: (tab: MenuTab) => void;
   onClose: () => void;
 }
+
+const COLOR_PALETTE = [
+  { name: 'КАМАЗ Оранжевый', hex: '#f97316' },
+  { name: 'КАМАЗ Синий', hex: '#0284c7' },
+  { name: 'Изумрудный', hex: '#0d9488' },
+  { name: 'Ярко-Красный', hex: '#e11d48' },
+  { name: 'Городской Жёлтый', hex: '#eab308' },
+  { name: 'Глубокий Пурпурный', hex: '#9333ea' },
+  { name: 'Белый Перламутр', hex: '#ffffff' },
+  { name: 'Тёмный Графит', hex: '#334155' },
+  { name: 'ДПС Ночной', hex: '#0f172a' },
+];
 
 export const GarageModal: React.FC<GarageModalProps> = ({
   currentVehicleType,
   currentColor,
+  economy,
+  multiplayer,
   onSelectVehicle,
+  onSelectTab,
   onClose,
 }) => {
   const [selectedType, setSelectedType] = useState<VehicleCategory>(currentVehicleType);
   const [selectedColor, setSelectedColor] = useState<string>(currentColor);
 
   const selectedConfig = VEHICLE_CONFIGS[selectedType];
-
-  const colorPalette = [
-    { name: 'КАМАЗ Оранжевый', hex: '#f97316' },
-    { name: 'КАМАЗ Синий', hex: '#0284c7' },
-    { name: 'Изумрудный', hex: '#0d9488' },
-    { name: 'Ярко-Красный', hex: '#e11d48' },
-    { name: 'Городской Жёлтый', hex: '#eab308' },
-    { name: 'Глубокий Пурпурный', hex: '#9333ea' },
-    { name: 'Белый Перламутр', hex: '#ffffff' },
-    { name: 'Тёмный Графит', hex: '#334155' },
-    { name: 'ДПС Ночной', hex: '#0f172a' },
+  const vehiclesList = Object.values(VEHICLE_CONFIGS);
+  const specs: [string, string][] = [
+    ['Макс. скорость', `${selectedConfig.maxSpeed} км/ч`],
+    ['Ускорение', `${selectedConfig.acceleration.toFixed(1)} м/с²`],
+    ['Прочность', `${selectedConfig.durability} HP`],
+    ['Масса', `${(selectedConfig.mass / 1000).toFixed(1)} т`],
   ];
 
-  const vehiclesList = Object.values(VEHICLE_CONFIGS);
-
   return (
-    <div
-      id="modal-garage-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4"
+    <MenuPage
+      id="page-garage"
+      active="garage"
+      title="Гараж"
+      subtitle={`Выберите машину и цвет · доступно: ${vehiclesList.length}`}
+      economy={economy}
+      multiplayer={multiplayer}
+      onSelectTab={onSelectTab}
+      onClose={onClose}
+      closeLabel="Закрыть гараж"
+      hints={[['G', 'закрыть'], ['M', 'карта'], ['Esc', 'в игру']]}
     >
-      <div
-        id="modal-garage-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-garage-title"
-        className="bg-slate-900 border-2 border-amber-500/80 rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 id="modal-garage-title" className="text-lg font-bold text-slate-100">Автопарк и Тюнинг Гараж</h3>
-              <p className="text-xs text-slate-400">Выберите грузовик или авто для свободного исследования и миссий</p>
-            </div>
-          </div>
-
-          <button
-            id="btn-close-garage"
-            onClick={onClose}
-            aria-label="Закрыть гараж"
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Content Body */}
-        <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 overflow-y-auto">
-          {/* Left Column: Vehicle Selector List */}
-          <div className="md:col-span-5 space-y-2 max-h-[500px] overflow-y-auto pr-1">
-            <div className="text-xs font-mono text-slate-400 uppercase tracking-wider mb-2">
-              Доступная Техника ({vehiclesList.length})
-            </div>
-
-            {vehiclesList.map((cfg) => {
-              const isSelected = cfg.id === selectedType;
-              return (
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-12">
+        <ul className="space-y-1.5 sm:col-span-5">
+          {vehiclesList.map((cfg) => {
+            const isSelected = cfg.id === selectedType;
+            return (
+              <li key={cfg.id}>
                 <button
-                  key={cfg.id}
                   id={`btn-select-vehicle-${cfg.id}`}
+                  aria-pressed={isSelected}
                   onClick={() => {
                     setSelectedType(cfg.id);
                     if (cfg.id === 'ambulance') setSelectedColor('#ffffff');
@@ -90,111 +78,68 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     else if (cfg.id === 'kamaz_dump') setSelectedColor('#f97316');
                     else if (cfg.id === 'kamaz_flatbed') setSelectedColor('#0284c7');
                   }}
-                  className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                    isSelected
-                      ? 'bg-amber-500/15 border-amber-500 text-white shadow-lg'
-                      : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:bg-slate-800 hover:border-slate-700'
-                  }`}
+                  className={`${ROW} ${isSelected ? ROW_ACTIVE : ROW_IDLE} flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-cyan-400`}
                 >
-                  <div>
-                    <div className="font-bold text-sm">{cfg.nameRu}</div>
-                    <div className="text-xs text-slate-400 font-mono">{cfg.name}</div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-300">
-                      {cfg.maxSpeed} км/ч
-                    </span>
-                    {isSelected && <Check className="w-4 h-4 text-amber-400" />}
-                  </div>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold text-white">{cfg.nameRu}</span>
+                    <span className="block truncate text-[11px] text-slate-400">{cfg.name}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">{cfg.maxSpeed} км/ч</span>
                 </button>
-              );
-            })}
-          </div>
+              </li>
+            );
+          })}
+        </ul>
 
-          {/* Right Column: Vehicle Details & Customization */}
-          <div className="md:col-span-7 space-y-5 bg-slate-950/60 rounded-xl p-5 border border-slate-800">
-            {/* Title & Description */}
-            <div>
-              <h2 className="text-xl font-bold text-amber-400 mb-1">{selectedConfig.nameRu}</h2>
-              <p className="text-xs text-slate-300 leading-relaxed">{selectedConfig.description}</p>
-            </div>
+        {/* Sticky only where it fits: a stuck panel taller than the screen hides its button. */}
+        <section className="self-start sm:col-span-7 [@media(min-height:640px)]:sticky [@media(min-height:640px)]:top-0">
+          <h3 className="font-display text-xl font-bold uppercase tracking-widest text-white">{selectedConfig.nameRu}</h3>
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-300">{selectedConfig.description}</p>
 
-            {/* Vehicle Specs Grid */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex items-center gap-3">
-                <Gauge className="w-5 h-5 text-cyan-400" />
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-mono">Макс. Скорость</div>
-                  <div className="text-base font-bold text-slate-100 font-mono">{selectedConfig.maxSpeed} км/ч</div>
-                </div>
+          <dl className="mt-4 grid grid-cols-2 gap-x-6">
+            {specs.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-2 border-b border-white/10 py-2">
+                <dt className="text-xs text-slate-400">{label}</dt>
+                <dd className="font-mono text-sm font-bold tabular-nums text-white">{value}</dd>
               </div>
+            ))}
+          </dl>
 
-              <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex items-center gap-3">
-                <Zap className="w-5 h-5 text-amber-400" />
-                <div>
-                <div className="text-[10px] text-slate-400 uppercase font-mono">Ускорение</div>
-                  <div className="text-base font-bold text-slate-100 font-mono">{selectedConfig.acceleration.toFixed(1)} м/с²</div>
-                </div>
-              </div>
-
-              <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex items-center gap-3">
-                <Shield className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-mono">Прочность Рамы</div>
-                  <div className="text-base font-bold text-slate-100 font-mono">{selectedConfig.durability} HP</div>
-                </div>
-              </div>
-
-              <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex items-center gap-3">
-                <Package className="w-5 h-5 text-indigo-400" />
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-mono">Масса ТС</div>
-                  <div className="text-base font-bold text-slate-100 font-mono">{(selectedConfig.mass / 1000).toFixed(1)} т</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Color Customization */}
-            <div className="space-y-2">
-              <div className="text-xs font-mono text-slate-300">Цвет Кузова / Кабины:</div>
-              <div className="flex flex-wrap gap-2">
-                {colorPalette.map((col) => (
-                  <button
-                    key={col.hex}
-                    id={`btn-color-${col.hex.replace('#', '')}`}
-                    onClick={() => setSelectedColor(col.hex)}
-                    className={`w-8 h-8 rounded-full border-2 transition-transform cursor-pointer flex items-center justify-center ${
-                      selectedColor === col.hex ? 'scale-115 border-white shadow-lg' : 'border-slate-700 hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: col.hex }}
-                    title={col.name}
-                  >
-                    {selectedColor === col.hex && (
-                      <Check className={`w-4 h-4 ${col.hex === '#ffffff' ? 'text-slate-900' : 'text-white'}`} />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Confirm & Drive Button */}
-            <div className="pt-3">
+          <h4 className={`${SECTION_TITLE} mt-5`}>Цвет кузова</h4>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {COLOR_PALETTE.map((col) => (
               <button
-                id="btn-confirm-garage-vehicle"
-                onClick={() => {
-                  onSelectVehicle(selectedType, selectedColor);
-                  onClose();
-                }}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-sm tracking-wide shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                key={col.hex}
+                id={`btn-color-${col.hex.replace('#', '')}`}
+                onClick={() => setSelectedColor(col.hex)}
+                aria-label={col.name}
+                aria-pressed={selectedColor === col.hex}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border transition focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+                  selectedColor === col.hex ? 'border-cyan-400 ring-2 ring-cyan-400' : 'border-white/20 hover:border-white/60'
+                }`}
+                style={{ backgroundColor: col.hex }}
+                title={col.name}
               >
-                <Check className="w-5 h-5" />
-                <span>Выбрать и Выехать в Город</span>
+                {selectedColor === col.hex && (
+                  <Check className={`h-4 w-4 ${col.hex === '#ffffff' ? 'text-slate-900' : 'text-white'}`} aria-hidden="true" />
+                )}
               </button>
-            </div>
+            ))}
           </div>
-        </div>
+
+          <button
+            id="btn-confirm-garage-vehicle"
+            onClick={() => {
+              onSelectVehicle(selectedType, selectedColor);
+              onClose();
+            }}
+            className={`${PRIMARY_BTN} mt-6 w-full`}
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+            Выбрать и выехать
+          </button>
+        </section>
       </div>
-    </div>
+    </MenuPage>
   );
 };

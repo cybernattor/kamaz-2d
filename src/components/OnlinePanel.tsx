@@ -2,6 +2,7 @@ import React from 'react';
 import { MessageSquare, Radio, Users } from 'lucide-react';
 import { RemotePlayer } from '../types';
 import { nameColorForId } from '../game/nameGenerator';
+import { CHIP_BTN, CHIP_IDLE, PANEL, TOOL_KEY } from './ui';
 
 interface OnlinePanelProps {
   status: 'disconnected' | 'connecting' | 'connected';
@@ -29,35 +30,32 @@ export const OnlinePanel: React.FC<OnlinePanelProps> = ({
   return (
     <div
       id="online-panel"
-      className="pointer-events-auto flex w-40 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 rounded-lg border border-slate-800/80 bg-slate-950/90 p-2 text-[11px] font-mono shadow-lg backdrop-blur"
+      className={`pointer-events-auto flex w-44 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 p-2 text-[11px] ${PANEL}`}
     >
       <div className="flex items-center gap-1.5">
-        <span className="relative flex h-2.5 w-2.5 shrink-0">
-          {connected && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
-          <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${connected ? 'bg-emerald-400' : status === 'connecting' ? 'bg-amber-400' : 'bg-slate-600'}`} />
-        </span>
-        <span className={`font-bold tracking-wide ${connected ? 'text-emerald-300' : 'text-slate-400'}`}>
-          {connected ? 'ОНЛАЙН' : status === 'connecting' ? 'ПОДКЛЮЧЕНИЕ…' : 'НЕТ СВЯЗИ'}
+        <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-emerald-400' : status === 'connecting' ? 'bg-amber-400' : 'bg-slate-600'}`} aria-hidden="true" />
+        <span className="font-semibold text-slate-200">
+          {connected ? 'Онлайн' : status === 'connecting' ? 'Подключение…' : 'Нет связи'}
         </span>
         <button
           id="btn-online-panel-chat"
           onClick={onOpenChat}
-          className="ml-auto flex shrink-0 items-center gap-1 rounded border border-cyan-500/40 bg-cyan-950/50 px-1.5 py-1 text-cyan-200 transition-colors hover:bg-cyan-900/60 cursor-pointer"
+          className={`${CHIP_BTN} ${CHIP_IDLE} ml-auto shrink-0 !text-[11px] px-1.5 py-1`}
           aria-label="Открыть чат"
         >
           <MessageSquare className="w-3 h-3" />
-          <span className="font-bold">Чат</span>
+          <span>Чат</span>
           {unreadChat > 0 && (
-            <span className="min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white animate-pulse">
+            <span className="min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white">
               {unreadChat > 9 ? '9+' : unreadChat}
             </span>
           )}
-          {!isTouchDevice && <kbd className="rounded border border-cyan-400/40 px-1 text-[10px] text-cyan-300">↵</kbd>}
+          {!isTouchDevice && <kbd className={TOOL_KEY}>↵</kbd>}
         </button>
       </div>
 
       {connected && (
-        <div className="flex flex-col gap-1 border-t border-slate-800/70 pt-1.5">
+        <div className="flex flex-col gap-1 border-t border-white/10 pt-1.5">
           <div className="flex min-w-0 items-center gap-1.5 text-slate-300">
             <Users className="h-3 w-3 shrink-0 text-slate-500" />
             <span>{total} в комнате</span>

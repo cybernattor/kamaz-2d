@@ -400,7 +400,8 @@ export default function App() {
     showFullMapRef.current = showFullMap;
     showGarageRef.current = showGarage;
     showMissionsRef.current = showMissions;
-    simulationPausedRef.current = isSimulationPaused(gameMode, showPauseMenu || showFullMap);
+    simulationPausedRef.current = isSimulationPaused(
+      gameMode, showPauseMenu || showFullMap || showGarage || showMissions || showMultiplayer);
   }, [showGarage, showMissions, showMultiplayer, showFullMap, showChat, showPauseMenu, gameMode]);
 
   // Handle Keyboard Input
@@ -1264,7 +1265,10 @@ export default function App() {
         <GarageModal
           currentVehicleType={playerVehicleRef.current.type}
           currentColor={playerVehicleRef.current.color}
+          economy={MODE_RULES[gameMode].economy}
+          multiplayer={MODE_RULES[gameMode].multiplayer}
           onSelectVehicle={handleSelectGarageVehicle}
+          onSelectTab={openMenuTab}
           onClose={() => setShowGarage(false)}
         />
       )}
@@ -1276,7 +1280,10 @@ export default function App() {
           playerMoney={playerCharRef.current.money}
           playerLevel={playerCharRef.current.level}
           onStartMission={handleStartMission}
+          economy={MODE_RULES[gameMode].economy}
+          multiplayer={MODE_RULES[gameMode].multiplayer}
           onCancelMission={handleCancelMission}
+          onSelectTab={openMenuTab}
           onClose={() => setShowMissions(false)}
         />
       )}
@@ -1287,6 +1294,9 @@ export default function App() {
           playerName={playerName}
           myPlayerId={myPlayerId}
           currentRoomId={mpRoomId}
+          economy={MODE_RULES[gameMode].economy}
+          multiplayer={MODE_RULES[gameMode].multiplayer}
+          onSelectTab={openMenuTab}
           onJoinRoom={(roomId) => {
             setMpRoomId(roomId);
             multiplayerRef.current?.connect(roomId);

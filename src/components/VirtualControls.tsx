@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, ArrowDown, Volume2, ParkingSquare, Car, Zap, Footprints } from 'lucide-react';
+import { PANEL } from './ui';
 
 interface VirtualControlsProps {
   /** Discrete pedal/button inputs. Steering is handled separately via onSteerChange. */
@@ -572,7 +573,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             {settingsOpen && (
               <div
                 id="vctrl-settings"
-                className="pointer-events-auto w-56 space-y-2 rounded-xl border border-slate-600 bg-slate-950/95 p-2.5 text-xs text-slate-200 shadow-2xl"
+                className={`pointer-events-auto w-56 space-y-2 p-2.5 text-xs text-slate-200 ${PANEL}`}
               >
                 <button
                   id="vctrl-lefty"
@@ -613,11 +614,11 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
               {(inVehicle || canEnterVehicle) && <button
                 id="btn-enter-exit-vehicle"
                 onClick={onToggleEnterExit}
-                className="pointer-events-auto flex h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-amber-500/90 px-3 text-black shadow-xl active:bg-amber-400"
+                className={`pointer-events-auto flex h-11 min-w-11 items-center justify-center gap-1 px-3 text-slate-100 active:bg-slate-800 ${PANEL}`}
                 aria-label={inVehicle ? 'Выйти из авто' : 'Сесть в авто'}
               >
                 <Car className="h-4 w-4" />
-                <span className="font-mono text-[11px] font-bold">{inVehicle ? 'Выйти' : 'Сесть'}</span>
+                <span className="text-[11px] font-semibold">{inVehicle ? 'Выйти' : 'Сесть'}</span>
               </button>}
               {inVehicle && <button
                 id="vbtn-cruise"
