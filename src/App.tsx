@@ -14,7 +14,7 @@ import {
 } from './types';
 import { CityMap } from './game/cityMap';
 import { constrainGroundToGradeStructures, constrainVehicleToGradeStructure, constrainWalkerToGradeStructure, updateGradeLevel } from './game/gradeSeparation';
-import { PhysicsEngine } from './game/physics';
+import { isInsideBuilding, PhysicsEngine } from './game/physics';
 import { TrafficAI } from './game/trafficAI';
 import { MissionManager } from './game/missions';
 import type { PixiGameRenderer } from './game/pixiRenderer';
@@ -569,8 +569,13 @@ export default function App() {
     if (inVehicleStateRef.current) {
       // Exit vehicle
       sound.playDoor();
-      char.x = v.x - Math.sin(v.angle) * 35;
-      char.y = v.y + Math.cos(v.angle) * 35;
+      // Step out on the other side if this one is inside a house: a car
+      // parked along a wall must not leave its driver stuck in the building.
+      const buildings = cityMapRef.current.buildings;
+      const side = (v.gradeLevel ?? 'ground') === 'ground'
+        && isInsideBuilding(buildings, v.x - Math.sin(v.angle) * 35, v.y + Math.cos(v.angle) * 35) ? -1 : 1;
+      char.x = v.x - Math.sin(v.angle) * 35 * side;
+      char.y = v.y + Math.cos(v.angle) * 35 * side;
       char.angle = v.angle;
       // Stepping out on a bridge deck leaves the driver on the deck.
       char.gradeLevel = v.gradeLevel;
