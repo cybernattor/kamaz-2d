@@ -20,6 +20,7 @@ import {
   PersonStanding,
   TriangleAlert,
   Menu,
+  Pause,
   X,
   SlidersHorizontal,
   ArrowLeft,
@@ -55,6 +56,7 @@ interface HUDProps {
   activeMission: Mission | null;
   targetPoi: PointOfInterest | null;
   onOpenMap: () => void;
+  onOpenPauseMenu: () => void;
   onOpenGarage: () => void;
   onOpenMissions: () => void;
   onOpenMultiplayer: () => void;
@@ -63,12 +65,16 @@ interface HUDProps {
   onToggleHeadlights: () => void;
   onToggleTurnSignal: (signal: 'left' | 'right' | 'hazard') => void;
   onToggleEnterExitVehicle: () => void;
+  /** On foot with a car in reach: otherwise the enter button is hidden. */
+  canEnterVehicle: boolean;
   multiplayerStatus: 'disconnected' | 'connecting' | 'connected';
   onlineCount: number;
   isTouchDevice: boolean;
   feedEvents: FeedEvent[];
   roomId: string;
   unreadChat: number;
+  /** Open chat line; rendered in place of the feed so it sits exactly where chat lines appear. */
+  chatSlot?: React.ReactNode;
 }
 
 const TOP_BTN =
@@ -125,6 +131,7 @@ export const HUD: React.FC<HUDProps> = ({
   activeMission,
   targetPoi,
   onOpenMap,
+  onOpenPauseMenu,
   economy = true,
   onOpenGarage,
   onOpenMissions,
@@ -134,12 +141,14 @@ export const HUD: React.FC<HUDProps> = ({
   onToggleHeadlights,
   onToggleTurnSignal,
   onToggleEnterExitVehicle,
+  canEnterVehicle,
   multiplayerStatus,
   onlineCount,
   isTouchDevice,
   feedEvents,
   roomId,
   unreadChat,
+  chatSlot,
 }) => {
   // Speedometer calculation
   const speedKmH = playerVehicle ? Math.round(Math.abs(playerVehicle.speed) * 3.6) : Math.round(playerChar.speed * 3.6);
@@ -392,6 +401,15 @@ export const HUD: React.FC<HUDProps> = ({
             className="absolute left-0 top-full z-30 mt-1 flex max-w-[calc(100%-134px)] flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/95 p-1.5 shadow-xl"
           >
             <button
+              id="btn-open-pause-menu"
+              onClick={() => { setShowMenu(false); onOpenPauseMenu(); }}
+              className="min-h-11 flex items-center justify-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 text-slate-200 cursor-pointer"
+              aria-label="Открыть меню игры"
+            >
+              <Pause className="w-4 h-4" />
+              <span className="text-[10px] font-bold">Пауза</span>
+            </button>
+            <button
               id="btn-control-settings"
               onClick={() => { setShowMenu(false); onOpenControlSettings(); }}
               className="min-h-11 flex items-center justify-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 text-slate-200 cursor-pointer"
@@ -571,7 +589,7 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Radio feed: chat lines + join/leave, directly above the controls
           legend so it never overlaps it or the minimap regardless of screen size */}
       <div className={`pointer-events-none mt-auto mb-1 w-full flex flex-col gap-1.5 ${isTouchDevice ? 'pb-28' : ''}`}>
-        <NetworkFeed events={feedEvents} />
+        {chatSlot ?? <NetworkFeed events={feedEvents} />}
         {/* Touch layouts keep the bottom strip free for the wheel/pedals;
             they use the top-bar chat button instead. */}
         {!isTouchDevice && (
@@ -670,14 +688,16 @@ export const HUD: React.FC<HUDProps> = ({
 
         {/* Bottom-Right Driving Actions + Instrument Pod */}
         <div className="flex flex-col items-stretch gap-1.5 w-full sm:w-80 max-w-full">
-          <button
-            id="btn-enter-exit-vehicle"
-            onClick={onToggleEnterExitVehicle}
-            className="w-full min-h-10 flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-black font-bold px-3 py-1.5 rounded-xl shadow-xl transition-transform active:scale-95 cursor-pointer"
-          >
-            <Car className="w-4 h-4" />
-            <span className="font-mono text-xs">{inVehicle ? '[E] Выйти из авто' : '[E] Сесть в КАМАЗ / авто'}</span>
-          </button>
+          {(inVehicle || canEnterVehicle) && (
+            <button
+              id="btn-enter-exit-vehicle"
+              onClick={onToggleEnterExitVehicle}
+              className="self-end min-h-8 flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-black font-bold px-2.5 py-1 rounded-lg shadow-xl transition-transform active:scale-95 cursor-pointer"
+            >
+              <Car className="w-3.5 h-3.5" />
+              <span className="font-mono text-[11px]">{inVehicle ? '[E] Выйти' : '[E] Сесть'}</span>
+            </button>
+          )}
 
           <div
             id="hud-instrument-pod"
