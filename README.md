@@ -8,7 +8,7 @@
 
 Rules per mode live in `src/game/gameMode.ts`.
 
-Repository: https://github.com/cybernattor/kamaz-2d
+Repository: https://github.com/cybernattor/sandbox-rp
 
 ## Run Locally
 

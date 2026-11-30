@@ -207,7 +207,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         {/* Source & license */}
         <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-400 lg:col-span-3 lg:row-start-5">
           <a
-            href="https://github.com/cybernattor/kamaz-2d"
+            href="https://github.com/cybernattor/sandbox-rp"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/80 border border-slate-700/80 transition hover:border-cyan-500 hover:text-cyan-300"
