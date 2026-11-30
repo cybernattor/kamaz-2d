@@ -13,7 +13,9 @@ if (isSimulationPaused('career', false)) fail('career must run with no menu open
 if (isSimulationPaused('sandbox', true)) fail('sandbox (multiplayer) must never pause');
 if (MODE_RULES.sandbox.multiplayer && MODE_RULES.sandbox.pauseInMenu) fail('a multiplayer mode cannot pause the shared world');
 
-const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'App.tsx'), 'utf8');
+// A Windows checkout has CRLF endings; the patterns below expect LF.
+const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'App.tsx'), 'utf8')
+  .split('\r\n').join('\n');
 const modalGuard = source.indexOf('if (modalOpenRef.current) {');
 const guardEnd = source.indexOf('return;\n      }', modalGuard);
 const closesPause = source.indexOf('setShowPauseMenu(false);', modalGuard);
