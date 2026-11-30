@@ -4,6 +4,10 @@ import { KMH_TO_WORLD_SPEED, VEHICLE_CONFIGS } from './vehicleConfigs';
 import { integrateVehicleSpeed } from './vehicleDynamics';
 import { SpatialHash } from './spatialHash';
 import { PedestrianAI } from './pedestrianAI';
+import { BodyPose, getBodyClearance, getPlanningBraking, getStoppingCurveSpeed } from './npcGeometry';
+import type { NPCAIExtra, TrafficDirection } from './trafficTypes';
+
+export type { NPCAIExtra, TrafficDirection } from './trafficTypes';
 
 /** Distance before a capped arterial end at which an NPC turns around. */
 const ROAD_END_TURN_DISTANCE = 90;
@@ -22,126 +26,7 @@ const BYPASS_REVERSE_SPEED = 1.2;
 /** Parking bays stay this far from a capped arterial end. */
 const ROAD_END_PARKING_MARGIN = 260;
 
-/**
- * Deceleration an NPC plans its stops with. The speed integrator brakes at
- * config.braking * 0.72 once the target is well below the current speed;
- * a quarter of that is held in reserve because it only brakes once the
- * target is 0.5 below the current speed, so a car planned at full service
- * braking lags its curve and arrives short.
- */
-function getPlanningBraking(config: VehicleConfig) {
-  return config.braking * 0.72 * 0.75;
-}
 
-/**
- * Fastest speed from which an NPC can still stop within `room` world units.
- * Speed moves a car `speed` units per 1/60 s, so braking from v to 0 at
- * rate b covers 60 * v^2 / (2 * b) units.
- */
-function getStoppingCurveSpeed(config: VehicleConfig, room: number) {
-  return Math.sqrt((2 * getPlanningBraking(config) * Math.max(0, room)) / 60);
-}
-
-type BodyPose = { x: number; y: number; angle: number; type: VehicleInstance['type'] };
-
-/**
- * Gap between two vehicle bodies as oriented rectangles (separating axis
- * test); negative when they overlap. Circles sized by vehicle length are far
- * wider than a car, so a bus counted a car standing beside its path as
- * blocking it.
- */
-function getBodyClearance(first: BodyPose, second: BodyPose) {
-  const corners = (body: BodyPose) => {
-    const config = VEHICLE_CONFIGS[body.type] || VEHICLE_CONFIGS.sedan;
-    const fx = Math.cos(body.angle);
-    const fy = Math.sin(body.angle);
-    const hl = config.length / 2;
-    const hw = config.width / 2;
-    return [[hl, hw], [hl, -hw], [-hl, -hw], [-hl, hw]]
-      .map(([a, b]) => ({ x: body.x + fx * a - fy * b, y: body.y + fy * a + fx * b }));
-  };
-  const a = corners(first);
-  const b = corners(second);
-  let best = -Infinity;
-  for (const body of [first, second]) {
-    for (const axis of [
-      { x: Math.cos(body.angle), y: Math.sin(body.angle) },
-      { x: -Math.sin(body.angle), y: Math.cos(body.angle) },
-    ]) {
-      let minA = Infinity; let maxA = -Infinity; let minB = Infinity; let maxB = -Infinity;
-      for (const point of a) { const p = point.x * axis.x + point.y * axis.y; minA = Math.min(minA, p); maxA = Math.max(maxA, p); }
-      for (const point of b) { const p = point.x * axis.x + point.y * axis.y; minB = Math.min(minB, p); maxB = Math.max(maxB, p); }
-      best = Math.max(best, minB - maxA, minA - maxB);
-    }
-  }
-  return best;
-}
-
-export type TrafficDirection = 'north' | 'south' | 'east' | 'west';
-
-export interface NPCAIExtra {
-  roadType: 'vertical' | 'horizontal';
-  roadCoord: number; // gx or gy coordinate
-  direction: TrafficDirection;
-  laneIndex: 0 | 1;
-  routeRoadIds: string[];
-  routeIndex: number;
-  rerouteCooldown: number;
-  routeSourcePoiId?: string;
-  routeTargetPoiId?: string;
-  isTurning: boolean;
-  /** The active turn is a U-turn at a capped arterial end: same road, opposite direction. */
-  isUTurn?: boolean;
-  /**
-   * Stopped (or stopping) for an ordinary traffic reason this frame: a red
-   * light, a leader in the queue, a yield. Nobody overtakes a car waiting in
-   * a queue.
-   */
-  holding?: boolean;
-  turnStartPos?: { x: number; y: number };
-  turnEndPos?: { x: number; y: number };
-  turnControlPos?: { x: number; y: number };
-  turnStartAngle: number;
-  turnTargetAngle: number;
-  targetRoadCoord: number;
-  targetDirection: TrafficDirection;
-  turnProgress: number;
-  lastIntersectionId?: string;
-  stuckTimer: number;
-  offroadTimer: number;
-  progressTimer: number;
-  lastX: number;
-  lastY: number;
-  groundBypass?: {
-    intersectionId: string;
-    waypoints: Array<{ x: number; y: number }>;
-    waypointIndex: number;
-  };
-  /**
-   * A sideways shift from the lane centre, driven like a real lane change
-   * (see driveLaneShift): an emergency swerve toward the kerb for a head-on
-   * threat, or a pass around a stopped obstacle. Released once the target is
-   * behind, after which the car eases back to the lane centre.
-   */
-  laneShift?: {
-    kind: 'evade' | 'bypass' | 'park';
-    targetId: string;
-    /** Signed shift from the lane centre along the road's lateral axis. */
-    offset: number;
-    released: boolean;
-    /** Bypass only: backing up to get room to pull out. */
-    reversing?: boolean;
-  };
-  activity: 'driving' | 'parked';
-  driveTimer: number;
-  nextParkingIn: number;
-  parkingTimer: number;
-  parkingPoiId?: string;
-  parkingCoordinate?: number;
-  parkingSide?: -1 | 1;
-  parkingPassengers?: number;
-  abandonAfterParking: boolean;
-}
 
 export class TrafficAI {
   public npcVehicles: VehicleInstance[] = [];
