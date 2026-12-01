@@ -61,7 +61,10 @@ function longRun(value: number) {
   const still = new Map<string, number>();
   let worstStill = 0;
   for (let tick = 0; tick < 30 * 300; tick += 1) {
-    const before = new Map(traffic.npcVehicles.map((car) => [car.id, { x: car.x, y: car.y, angle: car.angle }]));
+    const turnState = (traffic as unknown as { aiData: Map<string, { isTurning: boolean; isUTurn?: boolean }> }).aiData;
+    const before = new Map(traffic.npcVehicles.map((car) => [car.id, {
+      x: car.x, y: car.y, angle: car.angle, turning: turnState.get(car.id)?.isTurning ?? false,
+    }]));
     map.updateTrafficLights(STEP);
     traffic.updateTraffic(STEP);
     traffic.updatePedestrians(STEP, -9999, -9999, false);
@@ -78,6 +81,15 @@ function longRun(value: number) {
       // Forward travel plus the sideways lane correction, with room for a turn's last step.
       const allowed = Math.max(8, Math.abs(car.speed) * 60 * STEP * 1.8);
       if (moved > allowed + 12) throw new Error(`${where}: jumped ${moved.toFixed(1)} in one step`);
+      // Through a turn the body must point where it is going, at turning speed.
+      const ai = (traffic as unknown as { aiData: Map<string, { isTurning: boolean; isUTurn?: boolean; turnProgress?: number }> }).aiData.get(car.id);
+      // The tick a turn begins is still ordinary driving.
+      if (ai?.isTurning && from.turning && moved > 2) {
+        const heading = Math.atan2(Math.sin(from.angle) + Math.sin(car.angle), Math.cos(from.angle) + Math.cos(car.angle));
+        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - heading), Math.cos(Math.atan2(dy, dx) - heading)));
+        if (off > Math.PI / 6) throw new Error(`${where}: slid sideways in a turn, ${(off * 180 / Math.PI).toFixed(0)} degrees off its heading`);
+      }
+      if (ai?.isTurning && from.turning && ai.isUTurn && ai.turnProgress! > 0 && moved > 7) throw new Error(`${where}: swung round at ${(moved / (60 * STEP)).toFixed(1)}`);
       const ticks = !car.npcParked && moved < 0.05 ? (still.get(car.id) ?? 0) + 1 : 0;
       still.set(car.id, ticks);
       worstStill = Math.max(worstStill, ticks * STEP);

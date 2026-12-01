@@ -281,7 +281,7 @@ export class PedestrianAI {
 
   private obstaclesNear(ped: Pedestrian, standing: { boxes: ObstacleBox[]; known: Set<string> }) {
     // People getting into or out of a car are not blocked by that car.
-    const own = ped.parkingRole ? ped.vehicleId : undefined;
+    const own = ped.parkingRole || (ped.isDriver && ped.state === 'entering') ? ped.vehicleId : undefined;
     const near = standing.boxes.filter((box) => box.id !== own
       && Math.abs(box.x - ped.x) < OBSTACLE_RANGE && Math.abs(box.y - ped.y) < OBSTACLE_RANGE);
     // A car only the physics knows about: the player's, left while on foot.
@@ -885,6 +885,21 @@ export class PedestrianAI {
 
         if (!crashedVehicle?.isCrashed) {
           this.becomeWalker(ped);
+        } else if ((crashedVehicle.crashTimer ?? 0) <= 0) {
+          // The argument is over: walk back and get in. The car waits for it.
+          if (ped.state !== 'entering') ped.boardingTimer = 0;
+          ped.state = 'entering';
+          ped.speed = DRIVER_SPEED;
+          ped.boardingTimer = (ped.boardingTimer || 0) + delta;
+          ped.targetX = crashedVehicle.x;
+          ped.targetY = crashedVehicle.y;
+          // Let in after the timeout as well, or a wreck against a wall would
+          // stand there for good.
+          if (Math.hypot(ped.targetX - ped.x, ped.targetY - ped.y) <= 18 || ped.boardingTimer > BOARDING_TIMEOUT) {
+            boarded.add(ped);
+          } else {
+            this.walkToward(ped, { x: ped.targetX, y: ped.targetY }, delta, this.obstaclesNear(ped, standing));
+          }
         } else {
           // The driver has left the wreck and stays beside it while the
           // complaint bubble is visible. No teleporting back into the car.

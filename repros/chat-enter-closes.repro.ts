@@ -30,4 +30,10 @@ if (long.sent[0].length !== CHAT_MAX_LENGTH) fail('message must be cut to CHAT_M
 const overlay = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components', 'ChatOverlay.tsx'), 'utf8');
 if (!/submitChatLine\(value,\s*onSendChat,\s*onClose\)/.test(overlay)) fail('ChatOverlay submit must use submitChatLine(value, onSendChat, onClose)');
 
+// The Enter that opens the chat must not also submit it: in a browser the key
+// reached the new input and closed the chat at once.
+const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'App.tsx'), 'utf8');
+const opening = app.slice(app.indexOf("e.code === 'Enter') {"), app.indexOf('setShowChat(true);'));
+if (!opening.includes('e.preventDefault();')) fail('the Enter that opens the chat must be consumed (preventDefault)');
+
 console.log('chat-enter-closes: OK - Enter sends and closes, empty Enter closes');

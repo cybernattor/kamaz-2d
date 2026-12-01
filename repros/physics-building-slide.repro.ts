@@ -150,7 +150,7 @@ for (const angle of [25, 35, 55, 75]) {
 check(isInsideBuilding(wall, 1500, 2105), 'a spot against the wall must count as inside the house');
 check(!isInsideBuilding(wall, 1500, 2130), 'a spot clear of the wall must not count as inside');
 const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'App.tsx'), 'utf8');
-check(/isInsideBuilding\(buildings, v\.x/.test(app), 'exiting a car must avoid stepping into a house');
+check(/findExitSpot\(v, /.test(app), 'exiting a car must avoid stepping into a house');
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`physics-building-slide: FAIL - ${failure}`);

@@ -23,6 +23,8 @@ export interface NPCAIExtra {
   committedLightId?: string;
   /** The player's former car: it stands where they left it and has no driver. */
   leftByPlayer?: boolean;
+  /** Seconds spent waiting at a road end for room to swing round. */
+  uTurnWait?: number;
   /** Seconds the overlap pass has kept this car from moving. */
   heldTimer?: number;
   /** While positive, crossing bodies do not hold the car (junction deadlock release). */
