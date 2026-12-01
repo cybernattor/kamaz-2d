@@ -7,6 +7,7 @@ import {
   SkidMark,
   VehicleInstance,
 } from '../types';
+import { knockdownPhrases } from './pedestrianPhrases';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
 import { SURFACE_GRIP, SurfaceType, configOnSurface } from './surfaces';
 import {
@@ -76,6 +77,8 @@ const WALKER_RADIUS = 10;
 const PEDESTRIAN_KNOCKDOWN_SPEED = 2.5;
 /** How far per step a nudged person slides sideways off a moving bumper. */
 const PEDESTRIAN_NUDGE_ASIDE = 1.5;
+/** Seconds a walker remembers a vehicle that shoved them out of its way. */
+const PEDESTRIAN_OBSTACLE_MEMORY = 60;
 /** A slide this large (rad) leaves rubber on the ground and squeals. */
 const VISIBLE_SLIDE = 0.06;
 
@@ -134,7 +137,6 @@ export class PhysicsEngine {
   private pedestrianIndex = new SpatialHash<Pedestrian>(256);
   private indexedBuildings?: Building[];
   private indexedDestructibles?: DestructibleObject[];
-  private indexedPedestrians?: Pedestrian[];
 
   private ensureCollisionIndexes(
     destructibles: DestructibleObject[],
@@ -151,11 +153,10 @@ export class PhysicsEngine {
       this.propIndex.insertAll(destructibles);
       this.indexedDestructibles = destructibles;
     }
-    if (this.indexedPedestrians !== pedestrians || this.indexedPedestrians?.length !== pedestrians.length) {
-      this.pedestrianIndex.clear();
-      this.pedestrianIndex.insertAll(pedestrians);
-      this.indexedPedestrians = pedestrians;
-    }
+    // People walk, so unlike the static indexes this one is rebuilt every step.
+    // There are only a few dozen of them.
+    this.pedestrianIndex.clear();
+    this.pedestrianIndex.insertAll(pedestrians);
   }
 
   // Update Player Vehicle with Realistic Kinematics & Physics
@@ -498,18 +499,11 @@ export class PhysicsEngine {
         // One on a bridge deck (or in a tunnel) and one on the road it
         // crosses share x/y but never touch.
         if (!sameGradeLevel(v1, v2)) continue;
+        // NPC pairs belong to TrafficAI, which never lets one drive into
+        // another. Pushing them apart here as well, by circles wider than the
+        // lanes, shoved neighbours backwards and sideways every tick.
+        if (!v1.isPlayer && !v2.isPlayer) continue;
         const cfg2 = VEHICLE_CONFIGS[v2.type] || VEHICLE_CONFIGS.sedan;
-
-        // NPC traffic is coordinated by TrafficAI (lights, following distance
-        // and lane keeping), which used to be the only thing keeping two NPCs
-        // apart — nothing stopped them physically overlapping, e.g. crossing
-        // traffic at a junction or two cars in adjacent lanes. Every pair now
-        // gets the plain mass-ratio push-apart below so no two vehicles can
-        // occupy the same space; only a pair that includes the player also
-        // gets the momentum/damage exchange further down. Giving that same
-        // violent exchange to every NPC pair is what previously made crossing
-        // traffic reverse direction and pile up until a junction locked up.
-        const isPlayerPair = v1.isPlayer || v2.isPlayer;
 
         const previous1 = this.previousVehiclePositions.get(v1.id) || { x: v1.x, y: v1.y };
         const previous2 = this.previousVehiclePositions.get(v2.id) || { x: v2.x, y: v2.y };
@@ -569,13 +563,6 @@ export class PhysicsEngine {
             v2.x += nx * overlap * ratio2;
             v2.y += ny * overlap * ratio2;
           }
-
-          // The momentum/damage exchange below is what actually launches a
-          // vehicle and can reverse its direction — appropriate for a player
-          // impact, but two NPCs already separated by the push above have
-          // nothing left to resolve; TrafficAI's own speed control keeps them
-          // from re-overlapping next frame.
-          if (!isPlayerPair) continue;
 
           // Compute velocities in Cartesian plane
           const vx1 = Math.cos(v1.angle) * v1.speed;
@@ -789,6 +776,11 @@ export class PhysicsEngine {
       // 4. Vehicle vs Pedestrians ("человечки")
       for (const ped of this.pedestrianIndex.queryRadius(v1.x, v1.y, 100)) {
         if ((ped.vehicleHitCooldown || 0) > 0) continue;
+        // Indoors there is nobody to hit, and someone already lying in the
+        // road is not knocked down (and billed) a second time.
+        if (ped.state === 'indoors' || ped.state === 'ragdoll') continue;
+        // A parked car does not shove away its own driver and passengers.
+        if (ped.parkingRole && ped.vehicleId === v1.id && Math.abs(v1.speed) <= PEDESTRIAN_KNOCKDOWN_SPEED) continue;
         const pedDx = ped.x - v1.x;
         const pedDy = ped.y - v1.y;
         // Test the pedestrian against the vehicle's oriented rectangle, not
@@ -821,6 +813,18 @@ export class PhysicsEngine {
             ped.x = v1.x + Math.cos(v1.angle) * resolvedForward - Math.sin(v1.angle) * resolvedLateral;
             ped.y = v1.y + Math.sin(v1.angle) * resolvedForward + Math.cos(v1.angle) * resolvedLateral;
             ped.panicCooldown = Math.max(ped.panicCooldown || 0, 0.25);
+            // Remembered so the walker goes round it instead of walking back
+            // into the bumper (the AI never hears of a car parked by a player
+            // who got out).
+            ped.obstacle = {
+              vehicleId: v1.id,
+              x: v1.x,
+              y: v1.y,
+              angle: v1.angle,
+              halfLength: cfg1.length / 2,
+              halfWidth: cfg1.width / 2,
+              timer: PEDESTRIAN_OBSTACLE_MEMORY,
+            };
             if (moving && !((ped.speechTimer || 0) > 0)) {
               ped.speechText = 'Осторожно!';
               ped.speechTimer = 1.5;
@@ -842,9 +846,8 @@ export class PhysicsEngine {
           ped.vy = Math.sin(angle) * pushForce;
           v1.speed *= 0.25;
 
-          ped.speechText = ['Ай!', 'Осторожно!', 'Куда летишь?!', 'Смотри на дорогу!', 'Вот это КАМАЗ!'][
-            Math.floor(Math.random() * 5)
-          ];
+          const shouts = knockdownPhrases(v1.type);
+          ped.speechText = shouts[Math.floor(Math.random() * shouts.length)];
           ped.speechTimer = 2.8;
           ped.vehicleHitCooldown = 1.0;
           onPedestrianHit?.(ped, v1, impactSpeed);

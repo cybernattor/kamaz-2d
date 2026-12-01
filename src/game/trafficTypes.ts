@@ -19,6 +19,14 @@ export interface NPCAIExtra {
    * a queue.
    */
   holding?: boolean;
+  /** Too close to stop when this junction's light turned yellow: drive through. */
+  committedLightId?: string;
+  /** The player's former car: it stands where they left it and has no driver. */
+  leftByPlayer?: boolean;
+  /** Seconds the overlap pass has kept this car from moving. */
+  heldTimer?: number;
+  /** While positive, crossing bodies do not hold the car (junction deadlock release). */
+  escapeTimer?: number;
   turnStartPos?: { x: number; y: number };
   turnEndPos?: { x: number; y: number };
   turnControlPos?: { x: number; y: number };
@@ -37,6 +45,8 @@ export interface NPCAIExtra {
     intersectionId: string;
     waypoints: Array<{ x: number; y: number }>;
     waypointIndex: number;
+    /** Seconds the detour path has been blocked. */
+    blockedTime?: number;
   };
   /**
    * A sideways shift from the lane centre, driven like a real lane change

@@ -1,12 +1,36 @@
 import { Pedestrian, VehicleInstance } from '../types';
 import { CityMap, CROSSWALK_DEPTH, WORLD_SIZE } from './cityMap';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
+import { isPathClear, ObstacleBox, Point, standingPointOutside, steerAround } from './pedestrianSteering';
+import { greetingPhrases } from './pedestrianPhrases';
 import type { NPCAIExtra, TrafficDirection } from './trafficTypes';
 
 /** Gap a dodging pedestrian keeps from a car body, beyond its contact box. */
 const PEDESTRIAN_DODGE_GAP = 14;
 /** Seconds a dodging pedestrian stays put after the car's closest approach. */
 const PEDESTRIAN_DODGE_HOLD = 0.5;
+// Walking speeds, in world units per tick at 60 ticks a second.
+const WALK_SPEED = 1.1;
+const FLEE_SPEED = 2.0;
+const DRIVER_SPEED = 2.2;
+/** Further than this from its sidewalk line, a walker heads back to it first. */
+const OFF_SIDEWALK = 24;
+/** Shortest piece of sidewalk between two roads that keeps the full kerb margin. */
+const MIN_STRETCH = 60;
+/** A walker boxed into less than this has nowhere to pace and moves elsewhere. */
+const MIN_PACE = 40;
+/** A piece of sidewalk shorter than this is too small to pace up and down on. */
+const SHORT_STRETCH = 150;
+/** How long a walker with nowhere to go stands before heading back along it. */
+const SHORT_STRETCH_PAUSE = 5;
+/** Pause after turning back from something that cannot be walked around. */
+const BLOCKED_HOLD = 0.8;
+/** Longest anyone spends trying to reach the car they are boarding, in seconds. */
+const BOARDING_TIMEOUT = 12;
+/** Vehicles at or below this speed are walked round; physics only nudges at it. */
+const STANDING_SPEED = 2.5;
+/** How far away (per axis) a standing vehicle is taken into account. */
+const OBSTACLE_RANGE = 200;
 
 /** What the pedestrians need from the traffic simulation that owns them. */
 export interface PedestrianWorld {
@@ -59,19 +83,23 @@ export class PedestrianAI {
   }
 
   private choosePedestrianWaypoint(ped: Pedestrian) {
-    const roadType = ped.walkRoadType || 'vertical';
-    const roadCoord = ped.walkRoadCoord ?? this.gridX[0];
-    const side = ped.walkSide ?? this.sidewalkOffset;
+    const roadType = ped.walkRoadType;
+    if (!roadType || ped.walkRoadCoord === undefined || ped.walkSide === undefined) {
+      this.bindToSidewalk(ped);
+      return;
+    }
     const current = roadType === 'vertical' ? ped.y : ped.x;
-    const bounds = this.getPedestrianAxisBounds(
-      current,
-      this.pedestrianCrossings(ped, roadType)
-    );
+    const bounds = this.getSidewalkStretch(roadType, ped.walkRoadCoord + ped.walkSide, current);
+    if (bounds.upper - bounds.lower < MIN_PACE) {
+      this.bindToSidewalk(ped);
+      return;
+    }
     let direction = ped.walkDirection ?? 1;
     const destination = direction > 0 ? bounds.upper : bounds.lower;
 
-    if (ped.walkRoadType && ped.walkRoadCoord !== undefined && ped.walkSide !== undefined
-      && Math.abs(destination - current) < 25 && Math.random() < 0.35
+    // On a short piece between two roads, take any chance to cross and move on.
+    const cramped = bounds.upper - bounds.lower < SHORT_STRETCH;
+    if (Math.abs(destination - current) < 25 && (cramped || Math.random() < 0.35)
       && this.beginPedestrianCrosswalk(ped, destination, direction)) return;
 
     // A pedestrian follows one side of a block to its end. The previous
@@ -79,16 +107,216 @@ export class PedestrianAI {
     // conspicuous back-and-forth shuffle on an otherwise empty sidewalk.
     if (Math.abs(destination - current) < 25) {
       direction = direction === 1 ? -1 : 1;
+      // With nowhere to cross, wait a while: turning straight round every
+      // second read as twitching back and forth.
+      if (cramped) {
+        ped.holdTimer = SHORT_STRETCH_PAUSE;
+        ped.state = 'waiting';
+      }
     }
     ped.walkDirection = direction;
-    const target = direction > 0 ? bounds.upper : bounds.lower;
-    if (roadType === 'vertical') {
-      ped.targetX = roadCoord + side;
-      ped.targetY = target;
+    this.targetAlongSidewalk(ped, direction > 0 ? bounds.upper : bounds.lower);
+  }
+
+  /** The coordinate of a walker's sidewalk line, across the road it follows. */
+  private sidewalkLine(ped: Pedestrian) {
+    return (ped.walkRoadCoord ?? this.gridX[0]) + (ped.walkSide ?? this.sidewalkOffset);
+  }
+
+  /** The stretch of a walker's own sidewalk around the coordinate `along` it. */
+  private ownStretch(ped: Pedestrian, along: number) {
+    return this.getSidewalkStretch(ped.walkRoadType ?? 'vertical', this.sidewalkLine(ped), along);
+  }
+
+  /** Aims a walker at a coordinate along their own sidewalk line. */
+  private targetAlongSidewalk(ped: Pedestrian, along: number) {
+    if (ped.walkRoadType === 'horizontal') {
+      ped.targetX = along;
+      ped.targetY = this.sidewalkLine(ped);
     } else {
-      ped.targetX = target;
-      ped.targetY = roadCoord + side;
+      ped.targetX = this.sidewalkLine(ped);
+      ped.targetY = along;
     }
+  }
+
+  private isInBuilding(x: number, y: number) {
+    return this.cityMap.buildings.some((b) => Math.abs(x - b.x) <= b.width / 2 + 6 && Math.abs(y - b.y) <= b.height / 2 + 6);
+  }
+
+  /** How much of the straight walk to a point runs over roads and through houses. */
+  private offPavementLength(from: Point, to: Point) {
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    const steps = Math.max(1, Math.ceil(distance / 20));
+    let road = 0;
+    let building = 0;
+    for (let step = 1; step <= steps; step += 1) {
+      const x = from.x + (to.x - from.x) * step / steps;
+      const y = from.y + (to.y - from.y) * step / steps;
+      if (this.cityMap.clearanceToRoads({ x, y, width: 0, height: 0 }) < -8) road += distance / steps;
+      if (this.isInBuilding(x, y)) building += distance / steps;
+    }
+    return { road, building };
+  }
+
+  /**
+   * Gives someone with no sidewalk (or thrown off it) the nearest one that is
+   * reachable on foot, preferring a walk that stays off the roads. They get a
+   * target on it and walk there; nobody is moved by this.
+   */
+  private bindToSidewalk(ped: Pedestrian) {
+    const candidates: Array<{ distance: number; point: Point; axis: 'vertical' | 'horizontal'; roadCoord: number; side: number; along: number; forward: boolean }> = [];
+    for (const axis of ['vertical', 'horizontal'] as const) {
+      for (const roadCoord of axis === 'vertical' ? this.gridX : this.gridY) {
+        for (const side of [-this.sidewalkOffset, this.sidewalkOffset]) {
+          const line = roadCoord + side;
+          const current = axis === 'vertical' ? ped.y : ped.x;
+          const ends = [-Infinity, ...this.pedestrianCrossings(axis, line), Infinity];
+          for (let i = 1; i < ends.length; i += 1) {
+            const lower = Math.max(100, ends[i - 1] + this.sidewalkOffset);
+            const upper = Math.min(WORLD_SIZE - 100, ends[i] - this.sidewalkOffset);
+            if (upper - lower < MIN_STRETCH) continue;
+            const closest = Math.max(lower, Math.min(upper, current));
+            // The closest spot may sit on a driveway: try a little either way.
+            for (const shift of [0, 40, -40, 80, -80, 160, -160]) {
+              const along = Math.max(lower, Math.min(upper, closest + shift));
+              const point = axis === 'vertical' ? { x: line, y: along } : { x: along, y: line };
+              const distance = Math.hypot(point.x - ped.x, point.y - ped.y);
+              candidates.push({ distance, point, axis, roadCoord, side, along, forward: upper - along >= along - lower });
+            }
+          }
+        }
+      }
+    }
+    candidates.sort((first, second) => first.distance - second.distance);
+
+    let best: (typeof candidates)[number] | null = null;
+    let bestCost = Infinity;
+    for (const candidate of candidates) {
+      // The cost is never below the distance, so nothing further can win.
+      if (candidate.distance >= bestCost) break;
+      if (this.cityMap.clearanceToRoads({ x: candidate.point.x, y: candidate.point.y, width: 0, height: 0 }) < 8) continue;
+      const off = this.offPavementLength(ped, candidate.point);
+      const cost = candidate.distance + off.road * 4 + off.building * 8;
+      if (cost < bestCost) {
+        best = candidate;
+        bestCost = cost;
+      }
+    }
+    if (!best) return;
+    ped.walkRoadType = best.axis;
+    ped.walkRoadCoord = best.roadCoord;
+    ped.walkSide = best.side;
+    ped.walkDirection = best.forward ? 1 : -1;
+    ped.lifeStage = 'sidewalk';
+    ped.buildingId = undefined;
+    ped.crosswalk = undefined;
+    this.targetAlongSidewalk(ped, best.along);
+  }
+
+  /** The car trip, argument or tumble is over: carry on as an ordinary walker. */
+  private becomeWalker(ped: Pedestrian) {
+    ped.parkingRole = undefined;
+    ped.vehicleId = undefined;
+    ped.isDriver = false;
+    ped.boardingTimer = undefined;
+    ped.panicTimer = 0;
+    ped.dodging = false;
+    ped.state = 'walking';
+    ped.speed = WALK_SPEED;
+    this.bindToSidewalk(ped);
+  }
+
+  private abandonBuildingTrip(ped: Pedestrian) {
+    ped.lifeStage = 'sidewalk';
+    ped.buildingId = undefined;
+    const along = ped.walkRoadType === 'horizontal' ? ped.x : ped.y;
+    const bounds = this.ownStretch(ped, along);
+    this.targetAlongSidewalk(ped, Math.max(bounds.lower, Math.min(bounds.upper, along)));
+  }
+
+  /** Something that cannot be walked round is in the way: pause and head back. */
+  private turnBack(ped: Pedestrian) {
+    if (ped.lifeStage === 'toSidewalk' || ped.lifeStage === 'toDoor') this.abandonBuildingTrip(ped);
+    ped.walkDirection = ped.walkDirection === -1 ? 1 : -1;
+    const bounds = this.ownStretch(ped, ped.walkRoadType === 'horizontal' ? ped.x : ped.y);
+    if (bounds.upper - bounds.lower < MIN_PACE) this.bindToSidewalk(ped);
+    else this.targetAlongSidewalk(ped, ped.walkDirection > 0 ? bounds.upper : bounds.lower);
+    ped.holdTimer = BLOCKED_HOLD;
+    ped.state = 'waiting';
+  }
+
+  /**
+   * Where a walker who has left their sidewalk line (a dodge, a shove) steps
+   * back onto it, or null when they are close enough to carry straight on.
+   */
+  private getSidewalkReturn(ped: Pedestrian): Point | null {
+    const vertical = ped.walkRoadType !== 'horizontal';
+    const line = this.sidewalkLine(ped);
+    if (Math.abs((vertical ? ped.x : ped.y) - line) <= OFF_SIDEWALK) return null;
+    const bounds = this.ownStretch(ped, vertical ? ped.targetY : ped.targetX);
+    const along = Math.max(bounds.lower, Math.min(bounds.upper, vertical ? ped.y : ped.x));
+    return vertical ? { x: line, y: along } : { x: along, y: line };
+  }
+
+  /** Vehicles standing (or crawling) at ground level, as shapes to walk round. */
+  private getStandingVehicles(playerVehicle?: VehicleInstance | null) {
+    const boxes: ObstacleBox[] = [];
+    const known = new Set<string>();
+    for (const vehicle of playerVehicle ? [...this.npcVehicles, playerVehicle] : this.npcVehicles) {
+      known.add(vehicle.id);
+      if ((vehicle.gradeLevel ?? 'ground') !== 'ground' || Math.abs(vehicle.speed) > STANDING_SPEED) continue;
+      const config = VEHICLE_CONFIGS[vehicle.type] || VEHICLE_CONFIGS.sedan;
+      boxes.push({ id: vehicle.id, x: vehicle.x, y: vehicle.y, angle: vehicle.angle, halfLength: config.length / 2, halfWidth: config.width / 2 });
+    }
+    return { boxes, known };
+  }
+
+  /** Houses close enough to be in the way: solid, so walkers go round them. */
+  private buildingsNear(ped: Pedestrian): ObstacleBox[] {
+    return this.cityMap.buildings
+      .filter((b) => Math.abs(b.x - ped.x) < OBSTACLE_RANGE + b.width / 2
+        && Math.abs(b.y - ped.y) < OBSTACLE_RANGE + b.height / 2)
+      .map((b) => ({ id: b.id, x: b.x, y: b.y, angle: 0, halfLength: b.width / 2, halfWidth: b.height / 2 }));
+  }
+
+  private obstaclesNear(ped: Pedestrian, standing: { boxes: ObstacleBox[]; known: Set<string> }) {
+    // People getting into or out of a car are not blocked by that car.
+    const own = ped.parkingRole ? ped.vehicleId : undefined;
+    const near = standing.boxes.filter((box) => box.id !== own
+      && Math.abs(box.x - ped.x) < OBSTACLE_RANGE && Math.abs(box.y - ped.y) < OBSTACLE_RANGE);
+    // A car only the physics knows about: the player's, left while on foot.
+    const felt = ped.obstacle;
+    if (felt && felt.vehicleId !== own && !standing.known.has(felt.vehicleId)) near.push({ ...felt, id: felt.vehicleId });
+    near.push(...this.buildingsNear(ped));
+    return near;
+  }
+
+  /**
+   * One step toward a point, going round standing vehicles. Never further than
+   * the walker's speed allows. False when there is no way forward.
+   */
+  private walkToward(ped: Pedestrian, goal: Point, delta: number, obstacles: ObstacleBox[]) {
+    let next: Point | null = goal;
+    if (obstacles.length > 0) {
+      // Only people already in the road, or with business there, may go round a
+      // car on its road side.
+      let mayUseRoad: boolean | undefined;
+      const onRoad = (x: number, y: number) => this.cityMap.clearanceToRoads({ x, y, width: 0, height: 0 }) < -8;
+      next = steerAround(obstacles, ped, goal, (point) => {
+        mayUseRoad ??= Boolean(ped.crosswalk || ped.parkingRole || ped.isDriver) || onRoad(ped.x, ped.y);
+        return !this.isInBuilding(point.x, point.y) && (mayUseRoad || !onRoad(point.x, point.y));
+      });
+    }
+    if (!next) return false;
+    const dx = next.x - ped.x;
+    const dy = next.y - ped.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 0.001) return true;
+    const step = Math.min(distance, ped.speed * 60 * delta);
+    ped.angle = Math.atan2(dy, dx);
+    ped.x += (dx / distance) * step;
+    ped.y += (dy / distance) * step;
+    return true;
   }
 
   private getBuildingEntrance(buildingId: string, roadType: 'vertical' | 'horizontal', roadCoord: number, side: number) {
@@ -109,6 +337,14 @@ export class PedestrianAI {
       doorX: Math.max(building.x - building.width / 2 + 16, Math.min(building.x + building.width / 2 - 16, building.x)),
       doorY: building.y - sign * (building.height / 2 + 8),
     };
+  }
+
+  /** True when the straight segment runs through any house other than the one being visited. */
+  private pathCrossesBuilding(from: Point, to: Point, visiting: string) {
+    const others = this.cityMap.buildings
+      .filter((b) => b.id !== visiting)
+      .map((b) => ({ id: b.id, x: b.x, y: b.y, angle: 0, halfLength: b.width / 2, halfWidth: b.height / 2 }));
+    return !isPathClear(others, from, to);
   }
 
   /** True when the straight segment runs over the drivable surface of any road. */
@@ -139,6 +375,8 @@ export class PedestrianAI {
     // Candidates are the nearest buildings (rotated by id so residents do not
     // all pick the same one), not a random building anywhere on the map.
     const candidates = this.cityMap.buildings
+      // Not straight back into the house just left.
+      .filter((building) => building.id !== ped.buildingId)
       .filter((building) => (roadType === 'vertical'
         ? (building.x - roadCoord) * side
         : (building.y - roadCoord) * side) > 0)
@@ -154,6 +392,10 @@ export class PedestrianAI {
       // The building can be near yet have other roads in between.
       if (this.pathCrossesRoad(ped.x, ped.y, entrance.sidewalkX, entrance.sidewalkY)
         || this.pathCrossesRoad(entrance.sidewalkX, entrance.sidewalkY, entrance.doorX, entrance.doorY)) continue;
+      // Nor may another house stand between the walker and the door.
+      const kerb = { x: entrance.sidewalkX, y: entrance.sidewalkY };
+      if (this.pathCrossesBuilding(ped, kerb, building.id)
+        || this.pathCrossesBuilding(kerb, { x: entrance.doorX, y: entrance.doorY }, building.id)) continue;
       ped.buildingId = building.id;
       ped.lifeStage = 'toSidewalk';
       ped.targetX = entrance.sidewalkX;
@@ -171,9 +413,8 @@ export class PedestrianAI {
    * access roads and country routes are polylines that also cross sidewalks,
    * and walkers used to stroll straight across them.
    */
-  private pedestrianCrossings(ped: Pedestrian, axis: 'vertical' | 'horizontal') {
+  private pedestrianCrossings(axis: 'vertical' | 'horizontal', line: number) {
     const grid = axis === 'vertical' ? this.gridY : this.gridX;
-    const line = (ped.walkRoadCoord ?? (axis === 'vertical' ? ped.x : ped.y)) + (ped.walkSide ?? 0);
     const key = `${axis}:${Math.round(line)}`;
     const cached = this.pedestrianCrossingCache.get(key);
     if (cached) return cached;
@@ -201,29 +442,37 @@ export class PedestrianAI {
     return crossings;
   }
 
-  private getPedestrianAxisBounds(value: number, crossingRoads: number[]) {
-    let lower = 100;
-    let upper = WORLD_SIZE - 100;
-    for (const road of crossingRoads) {
+  /**
+   * The piece of a sidewalk line a walker at `value` can pace along. It keeps
+   * `sidewalkOffset` clear of the roads cutting across at either end; where two
+   * roads are too close for that, it is whatever real pavement lies between
+   * them. Every point of one stretch gets the same answer, so a walker is never
+   * bounced between two of them.
+   */
+  private getSidewalkStretch(axis: 'vertical' | 'horizontal', line: number, value: number) {
+    let before = -Infinity;
+    let after = Infinity;
+    for (const road of this.pedestrianCrossings(axis, line)) {
       if (value < road) {
-        upper = Math.min(upper, road - this.sidewalkOffset);
+        after = road;
         break;
       }
-      lower = Math.max(lower, road + this.sidewalkOffset);
+      before = road;
     }
+    const lower = Math.max(100, before + this.sidewalkOffset);
+    const upper = Math.min(WORLD_SIZE - 100, after - this.sidewalkOffset);
+    if (upper - lower >= MIN_STRETCH) return { lower, upper };
 
-    // If a legacy save placed a pedestrian in the 220px crossing buffer,
-    // return a safe side of that road instead of allowing a new target to
-    // perpetuate the invalid position.
-    if (lower > upper) {
-      const road = crossingRoads.reduce((nearest, candidate) =>
-        Math.abs(candidate - value) < Math.abs(nearest - value) ? candidate : nearest
-      );
-      return value < road
-        ? { lower: Math.max(100, road - this.sidewalkOffset - 60), upper: road - this.sidewalkOffset }
-        : { lower: road + this.sidewalkOffset, upper: Math.min(WORLD_SIZE - 100, road + this.sidewalkOffset + 60) };
+    const isPavement = (at: number) => this.cityMap.clearanceToRoads(axis === 'vertical'
+      ? { x: line, y: at, width: 0, height: 0 }
+      : { x: at, y: line, width: 0, height: 0 }) >= 8;
+    let first = value;
+    let last = value;
+    if (isPavement(value)) {
+      while (first - 4 > Math.max(100, before) && isPavement(first - 4)) first -= 4;
+      while (last + 4 < Math.min(WORLD_SIZE - 100, after) && isPavement(last + 4)) last += 4;
     }
-    return { lower, upper };
+    return { lower: first, upper: last };
   }
 
   private beginPedestrianCrosswalk(ped: Pedestrian, destination: number, direction: -1 | 1) {
@@ -246,6 +495,10 @@ export class PedestrianAI {
     const side = ped.walkSide ?? this.sidewalkOffset;
     const crossOffset = Math.min(this.sidewalkOffset, inter.size / 2 + CROSSWALK_DEPTH / 2);
     const farSide = crossingRoad + direction * this.sidewalkOffset;
+    // Another road close behind this one would leave nowhere to step off to.
+    const landing = this.getSidewalkStretch(axis, roadCoord + side, farSide);
+    if (landing.upper - landing.lower < MIN_STRETCH
+      || Math.abs((direction > 0 ? landing.lower : landing.upper) - farSide) > 1) return false;
     const crosswalk = axis === 'vertical'
       ? inter.x + Math.sign(side) * crossOffset
       : inter.y + Math.sign(side) * crossOffset;
@@ -268,7 +521,7 @@ export class PedestrianAI {
     return true;
   }
 
-  private updatePedestrianCrosswalk(ped: Pedestrian, delta: number, playerVehicle?: VehicleInstance | null) {
+  private updatePedestrianCrosswalk(ped: Pedestrian, delta: number, obstacles: ObstacleBox[], playerVehicle?: VehicleInstance | null) {
     const crossing = ped.crosswalk;
     if (!crossing) return false;
 
@@ -292,17 +545,21 @@ export class PedestrianAI {
       return true;
     }
 
-    const dx = waypoint.x - ped.x;
-    const dy = waypoint.y - ped.y;
-    const distance = Math.hypot(dx, dy);
+    const distance = Math.hypot(waypoint.x - ped.x, waypoint.y - ped.y);
     if (distance < 8) {
       crossing.waypointIndex += 1;
       return true;
     }
-    const step = Math.min(distance, ped.speed * 60 * delta);
-    ped.angle = Math.atan2(dy, dx);
-    ped.x += (dx / distance) * step;
-    ped.y += (dy / distance) * step;
+    // Should the crossing be cut short, never head back to a target left on the
+    // other side of the road.
+    ped.targetX = waypoint.x;
+    ped.targetY = waypoint.y;
+    if (!this.walkToward(ped, waypoint, delta, obstacles)) {
+      // A car stands on this spot: carry on from beside it, or give up the
+      // crossing and make for the nearest sidewalk.
+      if (distance < 120) crossing.waypointIndex += 1;
+      else this.bindToSidewalk(ped);
+    }
     return true;
   }
 
@@ -317,7 +574,6 @@ export class PedestrianAI {
       const side = (i % 4 < 2 ? 1 : -1) * this.sidewalkOffset;
       const spreadRange = WORLD_SIZE - 560;
       const axis = isVert ? 'vertical' : 'horizontal';
-      const probe = { walkRoadCoord: roadCoord, walkSide: side, x: 0, y: 0 } as Pedestrian;
       // Non-grid roads cut across sidewalks, so a fixed spread can land on a
       // carriageway or in a pocket too short to walk in. Slide along the
       // sidewalk to the first spot that has both kerb clearance and room.
@@ -326,7 +582,7 @@ export class PedestrianAI {
         const candidate = 280 + ((i * 240) + attempt * 97) % spreadRange;
         const cx = isVert ? roadCoord + side : candidate;
         const cy = isVert ? candidate : roadCoord + side;
-        const room = this.getPedestrianAxisBounds(candidate, this.pedestrianCrossings(probe, axis));
+        const room = this.getSidewalkStretch(axis, roadCoord + side, candidate);
         spread = candidate;
         if (room.upper - room.lower >= 60 && candidate >= room.lower && candidate <= room.upper
           && this.cityMap.clearanceToRoads({ x: cx, y: cy, width: 0, height: 0 }) >= 20) break;
@@ -377,6 +633,13 @@ export class PedestrianAI {
     threat?: { heading: number; type: VehicleInstance['type']; timeToClosestApproach: number }
   ) {
     const angleAway = Math.atan2(ped.y - fromY, ped.x - fromX);
+    // Halfway over a zebra the crossing is resumed afterwards, not forgotten.
+    const crossingTo = ped.crosswalk && ped.crosswalk.waypointIndex > 0
+      ? ped.crosswalk.waypoints[ped.crosswalk.waypointIndex]
+      : undefined;
+    // A dash for safety ends a half-made visit to a front door.
+    if (ped.lifeStage === 'toDoor') this.abandonBuildingTrip(ped);
+    ped.holdTimer = undefined;
     if (threat) {
       // Running along the pavement is no escape from a car that is itself
       // travelling along it: the car simply catches up. Step sideways off its
@@ -401,24 +664,28 @@ export class PedestrianAI {
       ped.panicTimer = Math.max(0.9, threat.timeToClosestApproach + PEDESTRIAN_DODGE_HOLD);
       ped.panicCooldown = Math.max(1.5, ped.panicTimer + 0.3);
       ped.dodging = true;
-      ped.crosswalk = undefined;
+      if (!crossingTo) ped.crosswalk = undefined;
       ped.state = 'fleeing';
       ped.angle = Math.atan2(normalY * side, normalX * side);
       return;
     }
-    if (ped.walkRoadType === 'vertical') {
-      const bounds = this.getPedestrianAxisBounds(ped.y, this.pedestrianCrossings(ped, 'vertical'));
-      ped.panicTargetX = (ped.walkRoadCoord ?? ped.x) + (ped.walkSide ?? 108);
+    if (crossingTo) {
+      // Hurry on across: running along the road would be worse.
+      ped.panicTargetX = crossingTo.x;
+      ped.panicTargetY = crossingTo.y;
+    } else if (ped.walkRoadType === 'vertical') {
+      const bounds = this.ownStretch(ped, ped.y);
+      ped.panicTargetX = this.sidewalkLine(ped);
       ped.panicTargetY = ped.y >= fromY ? bounds.upper : bounds.lower;
     } else {
-      const bounds = this.getPedestrianAxisBounds(ped.x, this.pedestrianCrossings(ped, 'horizontal'));
+      const bounds = this.ownStretch(ped, ped.x);
       ped.panicTargetX = ped.x >= fromX ? bounds.upper : bounds.lower;
-      ped.panicTargetY = (ped.walkRoadCoord ?? ped.y) + (ped.walkSide ?? 108);
+      ped.panicTargetY = this.sidewalkLine(ped);
     }
     ped.panicTimer = 0.9;
     ped.panicCooldown = 1.5;
     ped.dodging = false;
-    ped.crosswalk = undefined;
+    if (!crossingTo) ped.crosswalk = undefined;
     ped.state = 'fleeing';
     ped.angle = angleAway;
   }
@@ -470,30 +737,46 @@ export class PedestrianAI {
     return nearestDanger;
   }
 
-  public updatePedestrians(delta: number, playerX: number, playerY: number, playerHonking: boolean, playerVehicle?: VehicleInstance | null) {
-    const dialogPhrases = [
-      'Привет, КАМАЗист!',
-      'Хороший денёк!',
-      'Вот это мощный тягач!',
-      'Эй, осторожнее на поворотах!',
-      'Смотри на светофор!',
-      'Уступаю дорогу!',
-      'Красивый КАМАЗ!',
-      'Удачи на маршруте!',
-      'Привет!',
-    ];
+  /** `playerRide` is what the player is sitting in, null on foot; a parked car of theirs may still be passed in. */
+  public updatePedestrians(delta: number, playerX: number, playerY: number, playerHonking: boolean, playerVehicle?: VehicleInstance | null,
+    playerRide: VehicleInstance['type'] | null = playerVehicle?.type ?? null) {
+    const dialogPhrases = greetingPhrases(playerRide);
 
     const hornStarted = playerHonking && !this.wasPlayerHonking;
     this.wasPlayerHonking = playerHonking;
 
+    const standing = this.getStandingVehicles(playerVehicle);
+    /** People who got into a car this tick. */
+    const boarded = new Set<Pedestrian>();
+
     for (const ped of this.pedestrians) {
       ped.panicCooldown = Math.max(0, (ped.panicCooldown || 0) - delta);
+      if (ped.obstacle && (ped.obstacle.timer -= delta) <= 0) ped.obstacle = undefined;
       // Speech timer
       if (ped.speechTimer > 0) {
         ped.speechTimer -= delta;
         if (ped.speechTimer <= 0) {
           ped.speechText = undefined;
         }
+      }
+
+      // Ragdoll Physics Recovery. Comes first: a driver or passenger who is
+      // knocked down stays down too.
+      if (ped.state === 'ragdoll') {
+        ped.ragdollTimer -= delta;
+        ped.x += ped.vx * 60 * delta;
+        ped.y += ped.vy * 60 * delta;
+        ped.vx *= 0.92;
+        ped.vy *= 0.92;
+
+        if (ped.ragdollTimer <= 0) {
+          ped.state = 'walking';
+          ped.speechText = 'Ух, задело... Живой!';
+          ped.speechTimer = 2.5;
+          // Thrown who knows where: walk to whichever sidewalk is closest now.
+          if (!ped.parkingRole && !ped.isDriver) this.becomeWalker(ped);
+        }
+        continue;
       }
 
       // Parking stops are small, visible trips rather than a hidden timer:
@@ -505,11 +788,7 @@ export class PedestrianAI {
           : undefined;
         const parkedAi = parkedVehicle ? this.getParkingAi(parkedVehicle.id) : undefined;
         if (!parkedVehicle || !parkedAi || parkedVehicle.isCrashed) {
-          ped.parkingRole = undefined;
-          ped.vehicleId = undefined;
-          ped.state = 'walking';
-          ped.speed = 1.1;
-          this.choosePedestrianWaypoint(ped);
+          this.becomeWalker(ped);
           continue;
         }
 
@@ -520,32 +799,43 @@ export class PedestrianAI {
             if (parkedAi.abandonAfterParking) {
               // A minority of trips end here: the driver leaves the car at a
               // destination parking lot and continues on foot.
-              ped.parkingRole = undefined;
-              ped.vehicleId = undefined;
-              ped.state = 'walking';
-              ped.speed = 1.1;
-              ped.lifeStage = 'sidewalk';
-              this.choosePedestrianWaypoint(ped);
+              this.becomeWalker(ped);
               continue;
             }
             ped.parkingRole = 'entering';
             ped.state = 'entering';
+            ped.boardingTimer = 0;
             ped.targetX = parkedVehicle.x;
             ped.targetY = parkedVehicle.y;
           }
           continue;
         }
 
+        const isDriverBoarding = ped.id.startsWith('parking_driver_');
+        let givingUp = false;
+        if (ped.parkingRole === 'entering') {
+          ped.boardingTimer = (ped.boardingTimer || 0) + delta;
+          givingUp = ped.boardingTimer > BOARDING_TIMEOUT;
+          // A passenger whose car has left, or who cannot get to it, walks.
+          if (!isDriverBoarding && (givingUp || !parkedVehicle.npcParked)) {
+            this.becomeWalker(ped);
+            continue;
+          }
+          ped.targetX = parkedVehicle.x;
+          ped.targetY = parkedVehicle.y;
+        }
+
         const distanceToParkingTarget = Math.hypot(ped.targetX - ped.x, ped.targetY - ped.y);
-        if (distanceToParkingTarget <= 18) {
+        // The driver is let in after the timeout as well, or the car would stay
+        // parked for good behind whatever is in the way.
+        if (distanceToParkingTarget <= 18 || givingUp) {
           if (ped.parkingRole === 'exiting') {
             ped.parkingRole = 'waiting';
             ped.state = 'waiting';
             ped.parkingTimer = 3.5;
-          } else if (ped.id.startsWith('parking_driver_')) {
-            ped.state = 'indoors';
-            ped.parkingRole = undefined;
-            ped.vehicleId = undefined;
+            continue;
+          }
+          if (isDriverBoarding) {
             parkedAi.activity = 'driving';
             parkedAi.driveTimer = 0;
             parkedAi.parkingTimer = 0;
@@ -570,21 +860,21 @@ export class PedestrianAI {
               ? parkedVehicle.x - parkedLane.x!
               : parkedVehicle.y - parkedLane.y!;
             parkedAi.laneShift = { kind: 'park', targetId: '', offset: bayOffset, released: true };
-          } else {
-            // Passengers disappear into the vehicle; only the driver controls
-            // when the parked NPC is allowed to resume driving.
-            ped.state = 'indoors';
-            ped.parkingRole = undefined;
-            ped.vehicleId = undefined;
           }
+          // Whoever got in is gone from the street; only the driver controls
+          // when the parked NPC is allowed to resume driving.
+          boarded.add(ped);
           continue;
         }
 
-        const parkingAngle = Math.atan2(ped.targetY - ped.y, ped.targetX - ped.x);
-        ped.angle = parkingAngle;
         ped.state = ped.parkingRole === 'exiting' ? 'leaving' : 'entering';
-        ped.x += Math.cos(parkingAngle) * ped.speed * 60 * delta;
-        ped.y += Math.sin(parkingAngle) * ped.speed * 60 * delta;
+        const walked = this.walkToward(ped, { x: ped.targetX, y: ped.targetY }, delta, this.obstaclesNear(ped, standing));
+        if (!walked && ped.parkingRole === 'exiting') {
+          // Another car covers the spot they were heading for: wait here.
+          ped.parkingRole = 'waiting';
+          ped.state = 'waiting';
+          ped.parkingTimer = 3.5;
+        }
         continue;
       }
 
@@ -594,25 +884,21 @@ export class PedestrianAI {
           : undefined;
 
         if (!crashedVehicle?.isCrashed) {
-          ped.isDriver = false;
-          ped.vehicleId = undefined;
-          ped.state = 'walking';
-          ped.speed = 1.1;
-          this.choosePedestrianWaypoint(ped);
+          this.becomeWalker(ped);
         } else {
           // The driver has left the wreck and stays beside it while the
           // complaint bubble is visible. No teleporting back into the car.
           ped.state = 'talking';
-          ped.speed = 0;
-          const distanceToArgument = Math.hypot(ped.targetX - ped.x, ped.targetY - ped.y);
-          if (distanceToArgument > 26) {
-            const argumentAngle = Math.atan2(ped.targetY - ped.y, ped.targetX - ped.x);
-            ped.angle = argumentAngle;
-            ped.x += Math.cos(argumentAngle) * 2.2 * 60 * delta;
-            ped.y += Math.sin(argumentAngle) * 2.2 * 60 * delta;
-          }
-          continue;
+          // The spot to argue at is the point of impact, which is usually under
+          // the bodywork: stand just outside it instead.
+          const obstacles = this.obstaclesNear(ped, standing);
+          const spot = standingPointOutside(obstacles, { x: ped.targetX, y: ped.targetY }, ped);
+          ped.targetX = spot.x;
+          ped.targetY = spot.y;
+          ped.speed = Math.hypot(spot.x - ped.x, spot.y - ped.y) > 26 ? DRIVER_SPEED : 0;
+          if (ped.speed > 0 && !this.walkToward(ped, spot, delta, obstacles)) ped.speed = 0;
         }
+        continue;
       }
 
       if (ped.state === 'indoors') {
@@ -621,6 +907,7 @@ export class PedestrianAI {
           const entrance = ped.buildingId
             ? this.getBuildingEntrance(ped.buildingId, ped.walkRoadType || 'vertical', ped.walkRoadCoord ?? this.gridX[0], ped.walkSide ?? this.sidewalkOffset)
             : null;
+          ped.speed = WALK_SPEED;
           if (entrance) {
             ped.state = 'leaving';
             ped.lifeStage = 'toDoor';
@@ -637,21 +924,7 @@ export class PedestrianAI {
         continue;
       }
 
-      // Ragdoll Physics Recovery
-      if (ped.state === 'ragdoll') {
-        ped.ragdollTimer -= delta;
-        ped.x += ped.vx * 60 * delta;
-        ped.y += ped.vy * 60 * delta;
-        ped.vx *= 0.92;
-        ped.vy *= 0.92;
-
-        if (ped.ragdollTimer <= 0) {
-          ped.state = 'walking';
-          ped.speechText = 'Ух, задело... Живой!';
-          ped.speechTimer = 2.5;
-        }
-        continue;
-      }
+      if (!ped.walkRoadType) this.bindToSidewalk(ped);
 
       const distToPlayer = Math.hypot(playerX - ped.x, playerY - ped.y);
 
@@ -663,25 +936,22 @@ export class PedestrianAI {
         const panicTargetY = ped.panicTargetY ?? ped.y;
         const panicDistance = Math.hypot(panicTargetX - ped.x, panicTargetY - ped.y);
         if (panicDistance > 18) {
-          const panicAngle = Math.atan2(panicTargetY - ped.y, panicTargetX - ped.x);
           ped.state = 'fleeing';
-          ped.angle = panicAngle;
-          ped.speed = 2.0;
-          ped.x += Math.cos(panicAngle) * ped.speed * 60 * delta;
-          ped.y += Math.sin(panicAngle) * ped.speed * 60 * delta;
+          ped.speed = FLEE_SPEED;
+          if (!this.walkToward(ped, { x: panicTargetX, y: panicTargetY }, delta, this.obstaclesNear(ped, standing))) {
+            ped.state = 'waiting';
+          }
         } else if (ped.dodging) {
           // Out of the car's path: hold still until it has passed.
           ped.state = 'waiting';
         } else {
           ped.panicTimer = 0;
-          ped.state = 'walking';
-          ped.speed = 1.1;
         }
         ped.panicTimer = Math.max(0, (ped.panicTimer || 0) - delta);
-        if (ped.panicTimer <= 0 && ped.dodging) {
+        if (ped.panicTimer <= 0) {
           ped.dodging = false;
           ped.state = 'walking';
-          ped.speed = 1.1;
+          ped.speed = WALK_SPEED;
         }
         continue;
       }
@@ -713,7 +983,18 @@ export class PedestrianAI {
         }
       }
 
-      if (this.updatePedestrianCrosswalk(ped, delta, (playerVehicle?.gradeLevel ?? 'ground') === 'ground' ? playerVehicle : null)) continue;
+      if (ped.holdTimer !== undefined) {
+        ped.holdTimer -= delta;
+        if (ped.holdTimer > 0) {
+          ped.state = 'waiting';
+          continue;
+        }
+        ped.holdTimer = undefined;
+        ped.state = 'walking';
+      }
+
+      const obstacles = this.obstaclesNear(ped, standing);
+      if (this.updatePedestrianCrosswalk(ped, delta, obstacles, (playerVehicle?.gradeLevel ?? 'ground') === 'ground' ? playerVehicle : null)) continue;
 
       // Standard sidewalk pathfinding
       const distToTarget = Math.hypot(ped.targetX - ped.x, ped.targetY - ped.y);
@@ -738,27 +1019,30 @@ export class PedestrianAI {
         if (ped.lifeStage === 'toDoor' && ped.state === 'leaving') {
           ped.state = 'walking';
           ped.lifeStage = 'sidewalk';
-          ped.speed = 1.1;
+          ped.speed = WALK_SPEED;
           if (!this.assignBuildingTrip(ped)) this.choosePedestrianWaypoint(ped);
           continue;
         }
         // Pick new waypoint along sidewalks
         this.choosePedestrianWaypoint(ped);
       } else {
-        const moveAngle = Math.atan2(ped.targetY - ped.y, ped.targetX - ped.x);
-        ped.angle = moveAngle;
-        ped.x += Math.cos(moveAngle) * ped.speed * 60 * delta;
-        ped.y += Math.sin(moveAngle) * ped.speed * 60 * delta;
-        if (ped.lifeStage !== 'toDoor' && ped.walkRoadType === 'vertical') {
-          const bounds = this.getPedestrianAxisBounds(ped.y, this.pedestrianCrossings(ped, 'vertical'));
-          ped.x = (ped.walkRoadCoord ?? ped.x) + (ped.walkSide ?? 108);
-          ped.y = Math.max(bounds.lower, Math.min(bounds.upper, ped.y));
-        } else if (ped.lifeStage !== 'toDoor') {
-          const bounds = this.getPedestrianAxisBounds(ped.x, this.pedestrianCrossings(ped, 'horizontal'));
-          ped.y = (ped.walkRoadCoord ?? ped.y) + (ped.walkSide ?? 108);
-          ped.x = Math.max(bounds.lower, Math.min(bounds.upper, ped.x));
-        }
+        const target = { x: ped.targetX, y: ped.targetY };
+        let goal = target;
+        // Back to the sidewalk first, on foot, unless a car makes that a detour.
+        const back = ped.lifeStage !== 'toDoor' ? this.getSidewalkReturn(ped) : null;
+        if (back && isPathClear(obstacles, ped, target) && isPathClear(obstacles, ped, back)
+          && isPathClear(obstacles, back, target)) goal = back;
+        if (!this.walkToward(ped, goal, delta, obstacles)) this.turnBack(ped);
       }
+    }
+
+    if (boarded.size > 0) {
+      // In place: TrafficAI and the renderer hold this very array.
+      let kept = 0;
+      for (const ped of this.pedestrians) {
+        if (!boarded.has(ped)) this.pedestrians[kept++] = ped;
+      }
+      this.pedestrians.length = kept;
     }
   }
 }
