@@ -39,6 +39,7 @@ import { DEPOT_START } from './game/spawn';
 import { VEHICLE_CONFIGS } from './game/vehicleConfigs';
 import { resolveKeyboardPedals } from './game/vehicleDynamics';
 import { FixedStepAccumulator } from './game/fixedStep';
+import { PoseInterpolator } from './game/renderInterpolation';
 import { randomDriverName } from './game/nameGenerator';
 import { loadUserPreferences, saveUserPreferences, UserPreferences } from './game/userPreferences';
 
@@ -690,6 +691,9 @@ export default function App() {
     let lastHudUpdate = performance.now();
     let lastPerformanceReport = performance.now();
     const simulation = new FixedStepAccumulator();
+    // Bots move at the simulation rate but are drawn at the display rate.
+    const vehiclePoses = new PoseInterpolator<VehicleInstance>();
+    const pedestrianPoses = new PoseInterpolator<Pedestrian>((ped) => ped.state === 'indoors');
     let lastStreetName = streetName;
     const handleVehicleCrash = (
       firstVehicle: VehicleInstance,
@@ -814,9 +818,13 @@ export default function App() {
       const simulationSteps = simulation.consume(delta, (simulationStep) => {
         // 30Hz is sufficient for NPC steering and collision response while
         // avoiding a CPU spike whenever the display refresh is higher.
+        vehiclePoses.capture(trafficRef.current.npcVehicles);
+        pedestrianPoses.capture(trafficRef.current.pedestrians);
         cityMapRef.current.updateTrafficLights(simulationStep);
-        trafficRef.current.updateTraffic(simulationStep, isCar ? v : undefined);
-        trafficRef.current.updatePedestrians(simulationStep, playerPos.x, playerPos.y, v.isHonking, isCar ? v : undefined);
+        // The player's car is passed even while parked and empty: traffic and
+        // walkers must see it, or they drive and walk straight into it.
+        trafficRef.current.updateTraffic(simulationStep, v);
+        trafficRef.current.updatePedestrians(simulationStep, playerPos.x, playerPos.y, isCar && v.isHonking, v);
         // NPCs never use the ramps, so this only confirms they stay on the
         // ground when they drive under a bridge or over a tunnel.
         for (const npc of trafficRef.current.npcVehicles) {
@@ -862,6 +870,10 @@ export default function App() {
           });
         }
         );
+
+        // Nobody integrates an empty car, so a bump must not leave it with a
+        // speed: it would keep it for good and lurch on the next entry.
+        if (!inVehicleStateRef.current) v.speed = 0;
 
         // Damage effects belong to the vehicle, not to the driver. Running
         // this in the fixed simulation keeps smoke and fire active while the
@@ -989,6 +1001,9 @@ export default function App() {
       });
 
       if (rendererRef.current) {
+        // How far the display is into the next simulation step. The player is
+        // not interpolated: it already moves every frame.
+        const alpha = simulation.pendingSeconds / simulation.stepSeconds;
         rendererRef.current.zoom = zoomRef.current;
         rendererRef.current.isNightMode = isNightRef.current;
         rendererRef.current.frameDelta = delta;
@@ -999,9 +1014,9 @@ export default function App() {
           v,
           char,
           isCar,
-          trafficRef.current.npcVehicles,
+          vehiclePoses.interpolate(trafficRef.current.npcVehicles, alpha),
           interpolatedRemotePlayers,
-          trafficRef.current.pedestrians,
+          pedestrianPoses.interpolate(trafficRef.current.pedestrians, alpha),
           cityMapRef.current.destructibles,
           physicsRef.current.particles,
           physicsRef.current.skidMarks,

@@ -30,7 +30,9 @@ function main() {
 
   let closestGap = Infinity;
   let maxLateralOffset = 0;
-  for (let frame = 0; frame < 180; frame += 1) {
+  // Long enough to stop, back up and pull out: the NPC is no longer snapped
+  // into place behind the player, so it needs the road room for real.
+  for (let frame = 0; frame < 300; frame += 1) {
     traffic.updateTraffic(DELTA, player);
     // Body clearance, not centre distance: passing alongside is fine.
     closestGap = Math.min(closestGap, bodyClearance(car, player));
