@@ -37,4 +37,8 @@ if (ped.speed <= 0 || Math.hypot(ped.x - door.x, ped.y - door.y) < 40) {
   throw new Error(`Resident stayed at the door after leaving the building: speed ${ped.speed}, ${ped.state}`);
 }
 
+if (ped.buildingId && (ped.lifeStage as string) !== 'sidewalk' && Math.hypot(ped.x - door.x, ped.y - door.y) < 40) {
+  throw new Error(`Resident went straight back into the building just left: ${ped.state}/${ped.lifeStage}`);
+}
+
 console.log('pedestrian-building-life: OK - resident enters, stays inside, and returns through a sidewalk connector');

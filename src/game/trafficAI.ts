@@ -26,7 +26,7 @@ const BYPASS_REVERSE_SPEED = 1.2;
 /** Parking bays stay this far from a capped arterial end. */
 const ROAD_END_PARKING_MARGIN = 260;
 /** Parking bays stay this far from the centre of a crossing road. */
-const PARKING_JUNCTION_MARGIN = 320;
+const PARKING_JUNCTION_MARGIN = 220;
 /** Bumper gap left behind a parked car, enough to steer out around it. */
 const PARKED_PASS_ROOM = 90;
 /** Longest a car waits on a blocked junction detour before dropping it. */
@@ -788,9 +788,11 @@ export class TrafficAI {
     car.isBraking = true;
     car.npcParked = true;
 
-    const side = ai.roadType === 'vertical' ? this.sidewalkOffset : this.sidewalkOffset;
-    const exitX = ai.roadType === 'vertical' ? lane.x! + side * (ai.parkingSide || 1) : car.x;
-    const exitY = ai.roadType === 'vertical' ? car.y : lane.y! + side * (ai.parkingSide || 1);
+    // The sidewalk is measured from the road's centre line: measured from the
+    // lane it lay inside the houses.
+    const kerb = ai.roadCoord + this.sidewalkOffset * (ai.parkingSide || 1);
+    const exitX = ai.roadType === 'vertical' ? kerb : car.x;
+    const exitY = ai.roadType === 'vertical' ? car.y : kerb;
     this.pedestrians.push({
       id: `parking_driver_${car.id}_${Math.floor(performance.now())}`,
       x: car.x,
@@ -815,8 +817,9 @@ export class TrafficAI {
     for (let i = 0; i < (ai.parkingPassengers || 0); i += 1) {
       this.pedestrians.push({
         id: `parking_passenger_${car.id}_${i}_${Math.floor(performance.now())}`,
-        x: exitX + (i + 1) * 18,
-        y: exitY,
+        // Waiting along the sidewalk, not out towards the houses.
+        x: ai.roadType === 'vertical' ? exitX : exitX + (i + 1) * 18,
+        y: ai.roadType === 'vertical' ? exitY + (i + 1) * 18 : exitY,
         angle: Math.atan2(car.y - exitY, car.x - exitX),
         speed: 1.35,
         targetX: car.x,
@@ -1218,9 +1221,9 @@ export class TrafficAI {
       this.vehicleIndex.insertAll(this.npcVehicles);
       let changed = false;
       for (const first of this.npcVehicles) {
-        if (first.health <= 0) continue;
+        if (first.health <= 0 || (first.gradeLevel ?? 'ground') !== 'ground') continue;
         for (const second of this.vehicleIndex.queryRadius(first.x, first.y, 130)) {
-          if (second.id <= first.id || second.health <= 0) continue;
+          if (second.id <= first.id || second.health <= 0 || (second.gradeLevel ?? 'ground') !== 'ground') continue;
           if (Math.hypot(second.x - first.x, second.y - first.y) > 130) continue;
           const clearance = getBodyClearance(first, second);
           if (clearance >= NPC_HOLD_GAP) continue;
@@ -1435,6 +1438,27 @@ export class TrafficAI {
     }
   }
 
+  /**
+   * The player gets out of `left` for good and into `target`, a traffic car.
+   * The old car stays in the street as an empty one; the returned car is the
+   * player's from now on.
+   */
+  public takeVehicle(left: VehicleInstance, target: VehicleInstance): VehicleInstance {
+    this.npcVehicles = this.npcVehicles.filter((vehicle) => vehicle.id !== target.id);
+    this.aiData.delete(target.id);
+    const empty: VehicleInstance = {
+      ...left, isPlayer: false, npcParked: true, speed: 0, angularVelocity: 0, steeringAngle: 0,
+      isBraking: false, isReversing: false, isHonking: false, isSiren: false, turnSignal: 'none',
+    };
+    this.npcVehicles.push(empty);
+    this.aiData.delete(empty.id);
+    Object.assign(this.getOrCreateAi(empty), { activity: 'parked', leftByPlayer: true });
+    return {
+      ...target, isPlayer: true, npcParked: false, speed: 0, turnSignal: 'none',
+      isCrashed: false, crashTimer: undefined, crashSpeech: undefined, crashSpeechTimer: undefined,
+    };
+  }
+
   public handleVehicleCrash(
     firstVehicle: VehicleInstance,
     secondVehicle: VehicleInstance | undefined,
@@ -1443,7 +1467,8 @@ export class TrafficAI {
     y: number
   ) {
     const participants = [firstVehicle, secondVehicle].filter(
-      (vehicle): vehicle is VehicleInstance => Boolean(vehicle && !vehicle.isPlayer)
+      // An empty car the player left has nobody to climb out and complain.
+      (vehicle): vehicle is VehicleInstance => Boolean(vehicle && !vehicle.isPlayer && !this.aiData.get(vehicle.id)?.leftByPlayer)
     );
     if (participants.length === 0) return;
 
@@ -1883,6 +1908,8 @@ export class TrafficAI {
       for (const other of allObstacles) {
         if (other.id === car.id) continue;
         if (!other.isPlayer && other.health <= 0) continue;
+        // A car left up on a bridge is no obstacle to the street below.
+        if ((other.gradeLevel ?? 'ground') !== 'ground') continue;
         // Mid lane shift, only bodies that actually overlap across the
         // lane are in the way; the vehicle being passed is handled by
         // controlBypass.
@@ -1893,8 +1920,12 @@ export class TrafficAI {
         // the stop line brake for a vehicle crossing in front of it, which
         // could freeze both approaches for an entire light cycle.
         const otherAi = other.isPlayer ? undefined : this.aiData.get(other.id);
+        // Wrecks and abandoned cars stand anywhere: what counts is whether
+        // their bodies are in the way, not which lane they are filed under.
         const sameTrafficLane = Boolean(
-          otherAi && (this.areSameTrafficLane(ai, otherAi) || (other.isCrashed && this.overlapsAcross(car, ai, other)))
+          otherAi && (otherAi.leftByPlayer
+            ? this.overlapsAcross(car, ai, other)
+            : this.areSameTrafficLane(ai, otherAi) || (other.isCrashed && this.overlapsAcross(car, ai, other)))
         ) || Boolean(
           other.isPlayer && Math.cos(other.angle - car.angle) > 0.35
         );
@@ -2715,7 +2746,8 @@ export class TrafficAI {
     }
   }
 
-  public updatePedestrians(delta: number, playerX: number, playerY: number, playerHonking: boolean, playerVehicle?: VehicleInstance | null) {
-    this.pedestrianAI.updatePedestrians(delta, playerX, playerY, playerHonking, playerVehicle);
+  public updatePedestrians(delta: number, playerX: number, playerY: number, playerHonking: boolean, playerVehicle?: VehicleInstance | null,
+    playerRide?: VehicleInstance['type'] | null) {
+    this.pedestrianAI.updatePedestrians(delta, playerX, playerY, playerHonking, playerVehicle, playerRide);
   }
 }

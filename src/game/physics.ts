@@ -7,6 +7,7 @@ import {
   SkidMark,
   VehicleInstance,
 } from '../types';
+import { knockdownPhrases } from './pedestrianPhrases';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
 import { SURFACE_GRIP, SurfaceType, configOnSurface } from './surfaces';
 import {
@@ -845,9 +846,8 @@ export class PhysicsEngine {
           ped.vy = Math.sin(angle) * pushForce;
           v1.speed *= 0.25;
 
-          ped.speechText = ['Ай!', 'Осторожно!', 'Куда летишь?!', 'Смотри на дорогу!', 'Вот это КАМАЗ!'][
-            Math.floor(Math.random() * 5)
-          ];
+          const shouts = knockdownPhrases(v1.type);
+          ped.speechText = shouts[Math.floor(Math.random() * shouts.length)];
           ped.speechTimer = 2.8;
           ped.vehicleHitCooldown = 1.0;
           onPedestrianHit?.(ped, v1, impactSpeed);

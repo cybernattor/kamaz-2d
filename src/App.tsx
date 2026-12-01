@@ -588,9 +588,8 @@ export default function App() {
       if (!target) return;
       sound.playDoor();
       if (target !== v) {
-        // Commandeer NPC vehicle!
-        trafficRef.current.npcVehicles = trafficRef.current.npcVehicles.filter((vehicle) => vehicle.id !== target.id);
-        playerVehicleRef.current = { ...target, isPlayer: true };
+        // Commandeer NPC vehicle! The previous one stays where it was left.
+        playerVehicleRef.current = trafficRef.current.takeVehicle(v, target);
       }
       char.inVehicleId = target.id;
       setInVehicle(true);
@@ -824,7 +823,7 @@ export default function App() {
         // The player's car is passed even while parked and empty: traffic and
         // walkers must see it, or they drive and walk straight into it.
         trafficRef.current.updateTraffic(simulationStep, v);
-        trafficRef.current.updatePedestrians(simulationStep, playerPos.x, playerPos.y, isCar && v.isHonking, v);
+        trafficRef.current.updatePedestrians(simulationStep, playerPos.x, playerPos.y, isCar && v.isHonking, v, isCar ? v.type : null);
         // NPCs never use the ramps, so this only confirms they stay on the
         // ground when they drive under a bridge or over a tunnel.
         for (const npc of trafficRef.current.npcVehicles) {

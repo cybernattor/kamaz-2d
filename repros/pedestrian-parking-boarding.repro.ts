@@ -107,7 +107,8 @@ function abandonedCar() {
 
 function lostCar() {
   const f = parkedFixture(1, 'kamaz_dump');
-  for (let tick = 0; tick < 30; tick += 1) f.step();
+  // Early enough that the passengers are still on their way to the car.
+  for (let tick = 0; tick < 10; tick += 1) f.step();
   // The player drives the car away: it leaves the NPC list.
   f.traffic.npcVehicles.splice(f.traffic.npcVehicles.indexOf(f.car), 1);
   f.car.npcParked = false;

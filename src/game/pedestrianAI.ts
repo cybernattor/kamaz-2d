@@ -2,6 +2,7 @@ import { Pedestrian, VehicleInstance } from '../types';
 import { CityMap, CROSSWALK_DEPTH, WORLD_SIZE } from './cityMap';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
 import { isPathClear, ObstacleBox, Point, standingPointOutside, steerAround } from './pedestrianSteering';
+import { greetingPhrases } from './pedestrianPhrases';
 import type { NPCAIExtra, TrafficDirection } from './trafficTypes';
 
 /** Gap a dodging pedestrian keeps from a car body, beyond its contact box. */
@@ -18,6 +19,10 @@ const OFF_SIDEWALK = 24;
 const MIN_STRETCH = 60;
 /** A walker boxed into less than this has nowhere to pace and moves elsewhere. */
 const MIN_PACE = 40;
+/** A piece of sidewalk shorter than this is too small to pace up and down on. */
+const SHORT_STRETCH = 150;
+/** How long a walker with nowhere to go stands before heading back along it. */
+const SHORT_STRETCH_PAUSE = 5;
 /** Pause after turning back from something that cannot be walked around. */
 const BLOCKED_HOLD = 0.8;
 /** Longest anyone spends trying to reach the car they are boarding, in seconds. */
@@ -92,7 +97,9 @@ export class PedestrianAI {
     let direction = ped.walkDirection ?? 1;
     const destination = direction > 0 ? bounds.upper : bounds.lower;
 
-    if (Math.abs(destination - current) < 25 && Math.random() < 0.35
+    // On a short piece between two roads, take any chance to cross and move on.
+    const cramped = bounds.upper - bounds.lower < SHORT_STRETCH;
+    if (Math.abs(destination - current) < 25 && (cramped || Math.random() < 0.35)
       && this.beginPedestrianCrosswalk(ped, destination, direction)) return;
 
     // A pedestrian follows one side of a block to its end. The previous
@@ -100,6 +107,12 @@ export class PedestrianAI {
     // conspicuous back-and-forth shuffle on an otherwise empty sidewalk.
     if (Math.abs(destination - current) < 25) {
       direction = direction === 1 ? -1 : 1;
+      // With nowhere to cross, wait a while: turning straight round every
+      // second read as twitching back and forth.
+      if (cramped) {
+        ped.holdTimer = SHORT_STRETCH_PAUSE;
+        ped.state = 'waiting';
+      }
     }
     ped.walkDirection = direction;
     this.targetAlongSidewalk(ped, direction > 0 ? bounds.upper : bounds.lower);
@@ -258,6 +271,14 @@ export class PedestrianAI {
     return { boxes, known };
   }
 
+  /** Houses close enough to be in the way: solid, so walkers go round them. */
+  private buildingsNear(ped: Pedestrian): ObstacleBox[] {
+    return this.cityMap.buildings
+      .filter((b) => Math.abs(b.x - ped.x) < OBSTACLE_RANGE + b.width / 2
+        && Math.abs(b.y - ped.y) < OBSTACLE_RANGE + b.height / 2)
+      .map((b) => ({ id: b.id, x: b.x, y: b.y, angle: 0, halfLength: b.width / 2, halfWidth: b.height / 2 }));
+  }
+
   private obstaclesNear(ped: Pedestrian, standing: { boxes: ObstacleBox[]; known: Set<string> }) {
     // People getting into or out of a car are not blocked by that car.
     const own = ped.parkingRole ? ped.vehicleId : undefined;
@@ -266,6 +287,7 @@ export class PedestrianAI {
     // A car only the physics knows about: the player's, left while on foot.
     const felt = ped.obstacle;
     if (felt && felt.vehicleId !== own && !standing.known.has(felt.vehicleId)) near.push({ ...felt, id: felt.vehicleId });
+    near.push(...this.buildingsNear(ped));
     return near;
   }
 
@@ -317,6 +339,14 @@ export class PedestrianAI {
     };
   }
 
+  /** True when the straight segment runs through any house other than the one being visited. */
+  private pathCrossesBuilding(from: Point, to: Point, visiting: string) {
+    const others = this.cityMap.buildings
+      .filter((b) => b.id !== visiting)
+      .map((b) => ({ id: b.id, x: b.x, y: b.y, angle: 0, halfLength: b.width / 2, halfWidth: b.height / 2 }));
+    return !isPathClear(others, from, to);
+  }
+
   /** True when the straight segment runs over the drivable surface of any road. */
   private pathCrossesRoad(fromX: number, fromY: number, toX: number, toY: number) {
     const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toY - fromY) / 30));
@@ -345,6 +375,8 @@ export class PedestrianAI {
     // Candidates are the nearest buildings (rotated by id so residents do not
     // all pick the same one), not a random building anywhere on the map.
     const candidates = this.cityMap.buildings
+      // Not straight back into the house just left.
+      .filter((building) => building.id !== ped.buildingId)
       .filter((building) => (roadType === 'vertical'
         ? (building.x - roadCoord) * side
         : (building.y - roadCoord) * side) > 0)
@@ -360,6 +392,10 @@ export class PedestrianAI {
       // The building can be near yet have other roads in between.
       if (this.pathCrossesRoad(ped.x, ped.y, entrance.sidewalkX, entrance.sidewalkY)
         || this.pathCrossesRoad(entrance.sidewalkX, entrance.sidewalkY, entrance.doorX, entrance.doorY)) continue;
+      // Nor may another house stand between the walker and the door.
+      const kerb = { x: entrance.sidewalkX, y: entrance.sidewalkY };
+      if (this.pathCrossesBuilding(ped, kerb, building.id)
+        || this.pathCrossesBuilding(kerb, { x: entrance.doorX, y: entrance.doorY }, building.id)) continue;
       ped.buildingId = building.id;
       ped.lifeStage = 'toSidewalk';
       ped.targetX = entrance.sidewalkX;
@@ -701,18 +737,10 @@ export class PedestrianAI {
     return nearestDanger;
   }
 
-  public updatePedestrians(delta: number, playerX: number, playerY: number, playerHonking: boolean, playerVehicle?: VehicleInstance | null) {
-    const dialogPhrases = [
-      'Привет, КАМАЗист!',
-      'Хороший денёк!',
-      'Вот это мощный тягач!',
-      'Эй, осторожнее на поворотах!',
-      'Смотри на светофор!',
-      'Уступаю дорогу!',
-      'Красивый КАМАЗ!',
-      'Удачи на маршруте!',
-      'Привет!',
-    ];
+  /** `playerRide` is what the player is sitting in, null on foot; a parked car of theirs may still be passed in. */
+  public updatePedestrians(delta: number, playerX: number, playerY: number, playerHonking: boolean, playerVehicle?: VehicleInstance | null,
+    playerRide: VehicleInstance['type'] | null = playerVehicle?.type ?? null) {
+    const dialogPhrases = greetingPhrases(playerRide);
 
     const hornStarted = playerHonking && !this.wasPlayerHonking;
     this.wasPlayerHonking = playerHonking;
