@@ -775,12 +775,14 @@ export class PhysicsEngine {
 
       // 4. Vehicle vs Pedestrians ("человечки")
       for (const ped of this.pedestrianIndex.queryRadius(v1.x, v1.y, 100)) {
-        if ((ped.vehicleHitCooldown || 0) > 0) continue;
-        // Indoors there is nobody to hit, and someone already lying in the
-        // road is not knocked down (and billed) a second time.
-        if (ped.state === 'indoors' || ped.state === 'ragdoll') continue;
-        // A parked car does not shove away its own driver and passengers.
-        if (ped.parkingRole && ped.vehicleId === v1.id && Math.abs(v1.speed) <= PEDESTRIAN_KNOCKDOWN_SPEED) continue;
+        // Someone lying in the road is still solid, cooldown or not.
+        const lying = ped.state === 'ragdoll';
+        if ((ped.vehicleHitCooldown || 0) > 0 && !lying) continue;
+        // Indoors there is nobody to hit.
+        if (ped.state === 'indoors') continue;
+        // A standing car does not shove away its own occupants getting in or out.
+        const boarding = Boolean(ped.parkingRole) || (ped.isDriver && ped.state === 'entering');
+        if (boarding && ped.vehicleId === v1.id && Math.abs(v1.speed) <= PEDESTRIAN_KNOCKDOWN_SPEED) continue;
         const pedDx = ped.x - v1.x;
         const pedDy = ped.y - v1.y;
         // Test the pedestrian against the vehicle's oriented rectangle, not
@@ -794,7 +796,10 @@ export class PhysicsEngine {
         if (Math.abs(pedDx) >= frontReach + sideReach || Math.abs(pedDy) >= frontReach + sideReach) continue;
 
         if (Math.abs(forward) < frontReach && Math.abs(lateral) < sideReach) {
-          if (Math.abs(v1.speed) <= PEDESTRIAN_KNOCKDOWN_SPEED) {
+          // A person already down is pushed clear and brakes the car, but is
+          // not knocked down (and billed) a second time.
+          if (lying) v1.speed *= 0.7;
+          if (lying || Math.abs(v1.speed) <= PEDESTRIAN_KNOCKDOWN_SPEED) {
             // A stopped or crawling vehicle is solid but hurts nobody: move
             // the person out along the nearest edge. No fall and no fine, or
             // easing forward at walking pace counted as running someone over.

@@ -14,7 +14,7 @@ import {
 } from './types';
 import { CityMap } from './game/cityMap';
 import { constrainGroundToGradeStructures, constrainVehicleToGradeStructure, constrainWalkerToGradeStructure, updateGradeLevel } from './game/gradeSeparation';
-import { isInsideBuilding, PhysicsEngine } from './game/physics';
+import { PhysicsEngine } from './game/physics';
 import { TrafficAI } from './game/trafficAI';
 import { MissionManager } from './game/missions';
 import type { PixiGameRenderer } from './game/pixiRenderer';
@@ -34,7 +34,7 @@ import type { MenuTab } from './components/MenuTabBar';
 import type { FeedEvent } from './components/NetworkFeed';
 import { VirtualControls } from './components/VirtualControls';
 import { repairCost } from './game/repair';
-import { findEnterableVehicle } from './game/vehicleEntry';
+import { findEnterableVehicle, findExitSpot } from './game/vehicleEntry';
 import { DEPOT_START } from './game/spawn';
 import { VEHICLE_CONFIGS } from './game/vehicleConfigs';
 import { resolveKeyboardPedals } from './game/vehicleDynamics';
@@ -465,6 +465,10 @@ export default function App() {
       }
 
       if (!e.repeat && e.code === 'Enter') {
+        // Or this same key press lands in the chat line it just opened,
+        // submits it empty and closes it again. It also keeps a focused HUD
+        // button from being "clicked" by it.
+        e.preventDefault();
         if (MODE_RULES[gameModeRef.current].multiplayer) setShowChat(true);
         else notifyModeLocked('multiplayer');
         return;
@@ -567,15 +571,21 @@ export default function App() {
     const char = playerCharRef.current;
 
     if (inVehicleStateRef.current) {
-      // Exit vehicle
+      // Exit vehicle. With nowhere to stand (walled in on every side) the
+      // driver stays in and is told why.
+      const spot = findExitSpot(v, cityMapRef.current.buildings);
+      if (!spot) {
+        pushFeedEvent({
+          type: 'notice',
+          playerId: 'system',
+          name: 'Дверь не открыть',
+          text: 'Выйти некуда: дверь упирается в стену. Отъедьте немного и попробуйте снова.',
+        });
+        return;
+      }
       sound.playDoor();
-      // Step out on the other side if this one is inside a house: a car
-      // parked along a wall must not leave its driver stuck in the building.
-      const buildings = cityMapRef.current.buildings;
-      const side = (v.gradeLevel ?? 'ground') === 'ground'
-        && isInsideBuilding(buildings, v.x - Math.sin(v.angle) * 35, v.y + Math.cos(v.angle) * 35) ? -1 : 1;
-      char.x = v.x - Math.sin(v.angle) * 35 * side;
-      char.y = v.y + Math.cos(v.angle) * 35 * side;
+      char.x = spot.x;
+      char.y = spot.y;
       char.angle = v.angle;
       // Stepping out on a bridge deck leaves the driver on the deck.
       char.gradeLevel = v.gradeLevel;
@@ -594,7 +604,7 @@ export default function App() {
       char.inVehicleId = target.id;
       setInVehicle(true);
     }
-  }, []);
+  }, [pushFeedEvent]);
 
   // Turn signal toggler
   const toggleTurnSignal = useCallback((sig: 'left' | 'right' | 'hazard') => {
