@@ -286,7 +286,7 @@ export interface RailContact {
  */
 export const constrainVehicleToGradeStructure = (
   location: GradeLocation | null,
-  vehicle: GradeEntity & { angle: number; speed: number },
+  vehicle: GradeEntity & { angle: number; speed: number; slideAngle?: number },
   halfWidth: number,
   halfLength: number
 ): RailContact | null => {
@@ -299,6 +299,8 @@ export const constrainVehicleToGradeStructure = (
   const limit = location.structure.width / 2 + GRADE_RAIL_OFFSET - 3 - across;
   const excess = Math.abs(location.lateral) - limit;
   if (excess <= 0) return null;
+  // A railing catches a sliding car, as a building wall does.
+  if (vehicle.slideAngle) vehicle.slideAngle = 0;
 
   const side = location.lateral >= 0 ? 1 : -1;
   vehicle.x -= normal.x * side * excess;
@@ -339,6 +341,7 @@ export interface GroundBody {
   gradeLevel?: GradeLevel;
   angle?: number;
   speed?: number;
+  slideAngle?: number;
 }
 
 /**
@@ -390,6 +393,7 @@ export const constrainGroundToGradeStructures = (
 
   body.x += best.dx * best.depth;
   body.y += best.dy * best.depth;
+  if (body.slideAngle) body.slideAngle = 0;
   if (!forward || body.speed === undefined) return null;
   const vx = forward.x * body.speed;
   const vy = forward.y * body.speed;

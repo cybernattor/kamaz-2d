@@ -39,7 +39,8 @@
   `TrafficAI.pedestrians` — тот же массив, что у `PedestrianAI`.
 - `trafficTypes.ts` — типы NPC; `npcGeometry.ts` — торможение и зазор между кузовами.
 - `surfaces.ts` + `CityMap.surfaceAt` — покрытие и сцепление (пока только для игрока).
-- `physics.ts` — физика игрока и столкновения; `vehicleDynamics.ts` — разгон/торможение.
+- `physics.ts` — физика игрока и столкновения; `vehicleDynamics.ts` — разгон/торможение
+  и срыв сцепления (занос только у игрока).
 
 ## Рефакторинг симуляции
 Чистый рефакторинг `trafficAI.ts`/`pedestrianAI.ts` обязан оставлять

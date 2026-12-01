@@ -149,6 +149,58 @@ export function maxGripYawRate(turnSpeed: number, worldSpeedPerSecond: number): 
 }
 
 /**
+ * Tyre breakaway. `load` is the yaw the steering asks for divided by the yaw
+ * the tyres can give. A load above 1 is ordinary arcade cornering (the turn is
+ * just wider), so a car only starts to slide well past it. Loose ground lowers
+ * the available grip and with it the speed at which this happens.
+ */
+export const SLIDE_ONSET_LOAD = 1.8;
+export const SLIDE_FULL_LOAD = 3;
+/** Largest slide (rad) from overloading the tyres, and from a full-lock handbrake. */
+export const MAX_SLIDE_ANGLE = 0.35;
+export const HANDBRAKE_SLIDE_ANGLE = 0.45;
+/** Below this speed (m/s) the tyres always hold. */
+export const SLIDE_MIN_SPEED = 2.5;
+/** Share of speed lost per second per unit of sin(slide angle). */
+export const SLIDE_SPEED_LOSS = 0.35;
+const SLIDE_BUILD_RATE = 5;
+const SLIDE_RECOVERY_RATE = 6;
+
+export interface SlideInput {
+  /** Signed speed; only a car rolling forward slides. */
+  speed: number;
+  load: number;
+  /** Direction of the turn: the sign of the yaw rate. */
+  turn: number;
+  /** How much of the steering lock is in use, 0..1. */
+  steerShare: number;
+  handbrake: boolean;
+}
+
+/**
+ * The slide angle the current driving pushes toward. It is opposite to the
+ * turn: the nose points into the corner while the car still travels outward.
+ */
+export function slideTarget({ speed, load, turn, steerShare, handbrake }: SlideInput): number {
+  if (speed <= SLIDE_MIN_SPEED || turn === 0) return 0;
+  const excess = Math.max(0, Math.min(1, (load - SLIDE_ONSET_LOAD) / (SLIDE_FULL_LOAD - SLIDE_ONSET_LOAD)));
+  const angle = Math.max(excess * MAX_SLIDE_ANGLE, handbrake ? Math.min(1, steerShare) * HANDBRAKE_SLIDE_ANGLE : 0);
+  return angle === 0 ? 0 : -Math.sign(turn) * angle;
+}
+
+/**
+ * Moves the slide toward its target. Grip comes back more slowly on loose
+ * ground. Exponential, so the result does not depend on the frame rate.
+ */
+export function stepSlideAngle(angle: number, target: number, surfaceLateral: number, delta: number): number {
+  const growing = Math.abs(target) > Math.abs(angle) && target * angle >= 0;
+  const rate = growing ? SLIDE_BUILD_RATE : SLIDE_RECOVERY_RATE * surfaceLateral;
+  const step = Math.min(MAX_PHYSICS_DELTA, Math.max(0, delta));
+  const next = angle + (target - angle) * (1 - Math.exp(-rate * step));
+  return target === 0 && Math.abs(next) < 0.005 ? 0 : next;
+}
+
+/**
  * How fast the front wheels move toward the requested angle (1/s). Keys are
  * all-or-nothing, so at speed the wheel is turned in more gently, giving the
  * player time to make small corrections; releasing a key or counter-steering

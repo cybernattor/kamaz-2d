@@ -56,6 +56,8 @@ export interface VehicleInstance {
   speed: number; // current speed
   steeringAngle: number; // front wheel angle
   angularVelocity: number;
+  /** Player only: angle (rad) between where the car travels and where it points. */
+  slideAngle?: number;
   color: string;
   health: number; // 0-100
   maxHealth: number;

@@ -9,7 +9,10 @@ import {
 } from '../types';
 import { VEHICLE_CONFIGS } from './vehicleConfigs';
 import { SURFACE_GRIP, SurfaceType, configOnSurface } from './surfaces';
-import { effectiveWheelbase, integrateVehicleSpeed, maxGripYawRate, steerRate, steeringLockAngle } from './vehicleDynamics';
+import {
+  MAX_PHYSICS_DELTA, SLIDE_SPEED_LOSS, effectiveWheelbase, integrateVehicleSpeed, maxGripYawRate,
+  slideTarget, steerRate, steeringLockAngle, stepSlideAngle,
+} from './vehicleDynamics';
 import { Building, CityMap, WORLD_SIZE } from './cityMap';
 import { sound } from '../audio/soundEngine';
 import { SpatialHash } from './spatialHash';
@@ -64,6 +67,8 @@ const WALL_HEAD_ON = 0.9;
 const WALL_ALIGN_RATE = 5;
 const WALL_SCRAPE_LOSS = 0.3;
 const WALKER_RADIUS = 10;
+/** A slide this large (rad) leaves rubber on the ground and squeals. */
+const VISIBLE_SLIDE = 0.06;
 
 /** Whether a walker standing at this point would overlap a building. */
 export const isInsideBuilding = (buildings: Building[], x: number, y: number) =>
@@ -76,6 +81,8 @@ export const isInsideBuilding = (buildings: Building[], x: number, y: number) =>
  * away from it keeps its speed, so it never gets glued to a building.
  */
 function respondToWall(vehicle: VehicleInstance, contact: { x: number; y: number }, delta: number) {
+  // A wall catches a sliding car: otherwise it keeps pushing itself back in.
+  vehicle.slideAngle = 0;
   const travel = Math.sign(vehicle.speed);
   const headingX = Math.cos(vehicle.angle) * travel;
   const headingY = Math.sin(vehicle.angle) * travel;
@@ -216,6 +223,7 @@ export class PhysicsEngine {
     // 4. Bicycle-model turning. A car cannot rotate around its centre while
     // stationary: yaw comes from forward travel through the front axle.
     const isMoving = Math.abs(vehicle.speed) > 0.01;
+    let tyreLoad = 0;
     if (isMoving) {
       const speedSign = vehicle.speed >= 0 ? 1 : -1;
       const wheelbase = effectiveWheelbase(config.length, Math.abs(vehicle.speed) * 3.6);
@@ -228,24 +236,30 @@ export class PhysicsEngine {
       // their own length; the handbrake still rotates past the cap to drift.
       const gripYaw = maxGripYawRate(config.turnSpeed * surfaceGrip.lateral, worldSpeed);
       const yaw = Math.max(-gripYaw, Math.min(gripYaw, geometricYaw));
+      tyreLoad = Math.abs(geometricYaw) / gripYaw;
       vehicle.angularVelocity = yaw * speedSign * driftMultiplier;
       vehicle.angle += vehicle.angularVelocity * delta;
     } else {
       vehicle.angularVelocity = 0;
     }
 
-    // 5. Position Integration (with lateral slip drift)
-    let forwardVx = Math.cos(vehicle.angle) * vehicle.speed;
-    let forwardVy = Math.sin(vehicle.angle) * vehicle.speed;
-
-    // Lateral slide component during high-g cornering or handbrake
-    if (isDrifting) {
-      const lateralDirX = -Math.sin(vehicle.angle);
-      const lateralDirY = Math.cos(vehicle.angle);
-      const slipAmount = vehicle.steeringAngle * vehicle.speed * (1 - config.grip * surfaceGrip.lateral) * 1.6;
-      forwardVx += lateralDirX * slipAmount;
-      forwardVy += lateralDirY * slipAmount;
-    }
+    // 5. Position Integration. Past the tyres' limit, or on the handbrake,
+    // the car travels at an angle to where it points and loses speed doing it.
+    const target = slideTarget({
+      speed: vehicle.speed,
+      load: tyreLoad,
+      turn: Math.sign(vehicle.angularVelocity),
+      steerShare: maxSteerAngle > 0 ? Math.abs(vehicle.steeringAngle) / maxSteerAngle : 0,
+      handbrake: isDrifting,
+    });
+    const slideAngle = vehicle.speed > 0
+      ? stepSlideAngle(vehicle.slideAngle ?? 0, target, surfaceGrip.lateral, delta)
+      : 0;
+    vehicle.slideAngle = slideAngle;
+    vehicle.speed *= 1 - SLIDE_SPEED_LOSS * Math.abs(Math.sin(slideAngle)) * Math.min(delta, MAX_PHYSICS_DELTA);
+    const course = vehicle.angle + slideAngle;
+    const forwardVx = Math.cos(course) * vehicle.speed;
+    const forwardVy = Math.sin(course) * vehicle.speed;
 
     vehicle.x += forwardVx * 60 * delta;
     vehicle.y += forwardVy * 60 * delta;
@@ -269,6 +283,7 @@ export class PhysicsEngine {
       // of allowing throttle to pin it to the boundary indefinitely.
       vehicle.speed = -vehicle.speed * 0.35;
       vehicle.angularVelocity *= 0.75;
+      vehicle.slideAngle = 0;
     }
 
     // 7. Skid marks & Tire sounds
@@ -286,9 +301,10 @@ export class PhysicsEngine {
     // stopping distance actually feels.
     const gripBrakingCeiling = 9 * config.grip;
     const isHardBraking = inputs.brake && Math.abs(vehicle.speed) > 10 && config.braking > gripBrakingCeiling * 0.85;
-    if (isDrifting || isHardBraking) {
+    const isSliding = isDrifting || Math.abs(vehicle.slideAngle ?? 0) > VISIBLE_SLIDE;
+    if (isSliding || isHardBraking) {
       this.generateSkidMarks(vehicle, config.width, config.length);
-      sound.updateSkid(true, isDrifting ? 0.85 : 0.45);
+      sound.updateSkid(true, isSliding ? 0.85 : 0.45);
     } else {
       sound.updateSkid(false);
     }
