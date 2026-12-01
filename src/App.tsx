@@ -744,7 +744,8 @@ export default function App() {
             handbrake: Boolean(keys['ShiftLeft'] || keys['ShiftRight']),
             steerAxis: steerAxisRef.current,
           },
-          delta
+          delta,
+          cityMapRef.current.surfaceAt(v.x, v.y, v.gradeLevel)
         );
 
         // Bridge decks and tunnels: track which level the truck is on and
