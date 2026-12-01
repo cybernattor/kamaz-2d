@@ -24,12 +24,14 @@ import {
   SlidersHorizontal,
   ArrowLeft,
   ArrowRight,
+  Clock,
 } from 'lucide-react';
 import { Minimap } from './Minimap';
 import { NetworkFeed, FeedEvent } from './NetworkFeed';
 import { OnlinePanel } from './OnlinePanel';
 import { CityMap } from '../game/cityMap';
 import { formatRubles, repairCost } from '../game/repair';
+import { CHIP_BTN, CHIP_IDLE, PANEL, TOOL_BTN, TOOL_GROUP, TOOL_KEY, TOOL_LABEL } from './ui';
 
 interface HUDProps {
   /** Career: money and reputation matter. Sandbox: repairs are free, no wallet. */
@@ -76,18 +78,34 @@ interface HUDProps {
   chatSlot?: React.ReactNode;
 }
 
-// Desktop top bar: small floating clusters styled like the fullscreen menus
-// (slate surface, cyan only for focus), so the city stays visible between them.
-const TOOL_GROUP = 'pointer-events-auto flex h-11 items-center rounded-xl border border-white/10 bg-slate-950/85 p-1 shadow-lg shadow-slate-950/40';
-const TOOL_BTN = 'flex h-full min-w-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-slate-200 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-400 active:scale-[0.97]';
-const TOOL_LABEL = 'hidden text-xs font-semibold lg:inline';
-const TOOL_KEY = 'rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] leading-none text-slate-400';
-
 const TOP_BTN =
-  'flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-bold leading-none cursor-pointer select-none';
+  'flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-semibold leading-none cursor-pointer select-none';
 
 const QUICK_BTN =
-  'flex h-12 w-12 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-bold leading-none shadow-lg cursor-pointer select-none';
+  'flex h-12 w-12 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-semibold leading-none shadow-lg cursor-pointer select-none';
+
+/** Touch buttons float straight over the game, so they carry the panel surface. */
+const TOUCH_IDLE = 'border-white/10 bg-slate-950/85 text-slate-200';
+const TOUCH_MENU_BTN = `${TOOL_BTN} min-h-11 bg-white/5`;
+
+const SIGNAL_ON = 'border-amber-400 bg-amber-400 text-slate-950 animate-pulse';
+
+/** Keyboard reference shown by the controls legend. */
+const CONTROL_HELP: [string, string][] = [
+  ['W / ↑', 'Газ'],
+  ['A / D', 'Руль'],
+  ['S', 'Задний ход'],
+  ['Space / ↓', 'Тормоз'],
+  ['Shift', 'Ручник, дрифт'],
+  ['E', 'Сесть или выйти'],
+  ['Q / Z', 'Поворотники'],
+  ['X', 'Аварийка'],
+  ['H', 'Гудок'],
+  ['L', 'Фары'],
+  ['J', 'Сирена (скорая, ДПС)'],
+  ['R', 'Починить машину'],
+  ['T', 'День или ночь'],
+];
 
 /**
  * Dashboard tell-tale for the headlamps, as on a real instrument cluster:
@@ -219,12 +237,12 @@ export const HUD: React.FC<HUDProps> = ({
       {/* 1. TOP STATUS BAR — a single compact row; the minimap reserves space on the right */}
       <div id="hud-top-bar" className="relative w-full">
         {isTouchDevice ? (
-          <div className="pointer-events-auto flex items-center gap-0 pr-[126px] bg-slate-950/90 border border-slate-700/80 rounded-xl shadow-lg overflow-hidden">
+          <div className={`pointer-events-auto flex w-fit items-center ${PANEL}`}>
                         <div className="flex items-center gap-1 px-1 py-1 shrink-0">
               <button
                 id="btn-open-garage"
                 onClick={() => { setShowMenu(false); onOpenGarage(); }}
-                className={`${TOP_BTN} bg-slate-800/80 border-slate-600 text-slate-200`}
+                className={`${TOP_BTN} ${TOUCH_IDLE}`}
                 aria-label="Открыть гараж"
               >
                 <Car className="h-4 w-4" aria-hidden="true" />
@@ -233,7 +251,7 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-open-missions"
                 onClick={() => { setShowMenu(false); onOpenMissions(); }}
-                className={`${TOP_BTN} bg-slate-800/80 border-slate-600 text-slate-200`}
+                className={`${TOP_BTN} ${TOUCH_IDLE}`}
                 aria-label="Открыть задания"
               >
                 <Briefcase className="h-4 w-4" aria-hidden="true" />
@@ -242,11 +260,7 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-open-multiplayer"
                 onClick={() => { setShowMenu(false); onOpenMultiplayer(); }}
-                className={`${TOP_BTN} relative ${
-                  multiplayerStatus === 'connected'
-                    ? 'bg-emerald-950/70 border-emerald-500 text-emerald-300'
-                    : 'bg-slate-800/80 border-slate-600 text-slate-200'
-                }`}
+                className={`${TOP_BTN} ${TOUCH_IDLE} relative`}
                 aria-label="Открыть чат"
               >
                 <MessageSquare className="h-4 w-4" aria-hidden="true" />
@@ -260,7 +274,7 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-touch-menu"
                 onClick={() => setShowMenu((v) => !v)}
-                className={`${TOP_BTN} bg-slate-800/80 border-slate-600 text-slate-200`}
+                className={`${TOP_BTN} ${TOUCH_IDLE}`}
                 aria-label={showMenu ? 'Закрыть меню' : 'Открыть меню'}
                 aria-expanded={showMenu}
               >
@@ -387,12 +401,12 @@ export const HUD: React.FC<HUDProps> = ({
         {isTouchDevice && showMenu && (
           <div
             id="hud-touch-menu"
-            className="pointer-events-auto absolute left-0 top-full z-30 mt-1 flex max-w-[calc(100%-134px)] flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/95 p-1.5 shadow-xl"
+            className={`pointer-events-auto absolute left-0 top-full z-30 mt-1 flex max-w-[calc(100%-134px)] flex-wrap items-center gap-1.5 p-1.5 ${PANEL}`}
           >
             <button
               id="btn-open-pause-menu"
               onClick={() => { setShowMenu(false); onOpenPauseMenu(); }}
-              className="min-h-11 flex items-center justify-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 text-slate-200 cursor-pointer"
+              className={TOUCH_MENU_BTN}
               aria-label="Открыть меню игры"
             >
               <Pause className="w-4 h-4" />
@@ -401,7 +415,7 @@ export const HUD: React.FC<HUDProps> = ({
             <button
               id="btn-control-settings"
               onClick={() => { setShowMenu(false); onOpenControlSettings(); }}
-              className="min-h-11 flex items-center justify-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 text-slate-200 cursor-pointer"
+              className={TOUCH_MENU_BTN}
               aria-label="Настройки управления"
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -410,7 +424,7 @@ export const HUD: React.FC<HUDProps> = ({
             <button
               id="btn-toggle-day-night"
               onClick={onToggleDayNight}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-8'} flex items-center justify-center rounded-md bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer`}
+              className={`${TOUCH_MENU_BTN} min-w-11`}
               title={isNight ? 'Ночь — переключить [T]' : 'День — переключить [T]'}
               aria-label="Переключить день или ночь"
             >
@@ -420,18 +434,18 @@ export const HUD: React.FC<HUDProps> = ({
             <button
               id="btn-toggle-audio"
               onClick={onToggleMute}
-              className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-8'} flex items-center justify-center rounded-md bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer`}
+              className={`${TOUCH_MENU_BTN} min-w-11`}
               title={isMuted ? 'Звук выключен — включить' : 'Звук включён — выключить'}
               aria-label="Переключить звук"
             >
               {isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
             </button>
 
-            <div className="flex items-center bg-slate-800/80 rounded-md">
+            <div className="flex items-center rounded-lg bg-white/5">
               <button
                 id="btn-zoom-out"
                 onClick={onZoomOut}
-                className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-7'} flex items-center justify-center text-slate-300 hover:text-cyan-400 cursor-pointer`}
+                className={`${TOOL_BTN} min-h-11 min-w-11`}
                 title="Уменьшить [-]"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -440,7 +454,7 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-zoom-in"
                 onClick={onZoomIn}
-                className={`${isTouchDevice ? 'min-h-11 min-w-11' : 'min-h-8 min-w-7'} flex items-center justify-center text-slate-300 hover:text-cyan-400 cursor-pointer`}
+                className={`${TOOL_BTN} min-h-11 min-w-11`}
                 title="Увеличить [+]"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -457,18 +471,18 @@ export const HUD: React.FC<HUDProps> = ({
           found them. The row wraps under the chip on narrow screens. */}
       {isTouchDevice && (
         <div id="hud-touch-readout" className="pointer-events-none flex flex-wrap items-center gap-1.5 pr-[134px]">
-          <div className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap bg-slate-950/90 border border-slate-700/80 rounded-lg px-2.5 py-1 shadow-lg font-mono">
-            <span className="text-base font-extrabold text-cyan-400">{speedKmH}</span>
+          <div className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap px-2.5 py-1 font-mono tabular-nums ${PANEL}`}>
+            <span className="text-base font-bold text-white">{speedKmH}</span>
             <span className="text-[10px] text-slate-500">км/ч</span>
             <span className="h-3 w-px bg-slate-700 mx-0.5" />
-            <span className="text-xs font-bold text-amber-400">{gear}</span>
+            <span className="text-xs font-bold text-slate-200">{gear}</span>
             <span className="h-3 w-px bg-slate-700 mx-0.5" />
             <span className={`text-xs font-bold ${condition > 60 ? 'text-emerald-400' : condition > 30 ? 'text-amber-400' : 'text-rose-500'}`}>
               {condition}%
             </span>
             <span className="h-3 w-px bg-slate-700 mx-0.5" />
             {economy && <span className="text-[11px] font-bold text-emerald-300">{formatRubles(playerChar.money)}</span>}
-            {economy && <span className="text-[11px] font-bold text-sky-300" title="Репутация">★{Math.round(playerChar.reputation)}</span>}
+            {economy && <span className="text-[11px] font-bold text-slate-200" title="Репутация">★{Math.round(playerChar.reputation)}</span>}
             {showFps && <span className="text-[10px] text-slate-500">{fps}</span>}
           </div>
 
@@ -479,8 +493,8 @@ export const HUD: React.FC<HUDProps> = ({
                 onClick={() => onToggleTurnSignal('left')}
                 className={`${QUICK_BTN} ${
                   playerVehicle?.turnSignal === 'left'
-                    ? 'bg-amber-500 text-black border-amber-400 animate-pulse'
-                    : 'bg-slate-900/85 text-slate-200 border-slate-600'
+                    ? SIGNAL_ON
+                    : TOUCH_IDLE
                 }`}
                 aria-label="Левый поворотник"
               >
@@ -492,8 +506,8 @@ export const HUD: React.FC<HUDProps> = ({
                 onClick={() => onToggleTurnSignal('right')}
                 className={`${QUICK_BTN} ${
                   playerVehicle?.turnSignal === 'right'
-                    ? 'bg-amber-500 text-black border-amber-400 animate-pulse'
-                    : 'bg-slate-900/85 text-slate-200 border-slate-600'
+                    ? SIGNAL_ON
+                    : TOUCH_IDLE
                 }`}
                 aria-label="Правый поворотник"
               >
@@ -506,7 +520,7 @@ export const HUD: React.FC<HUDProps> = ({
                 className={`${QUICK_BTN} ${
                   playerVehicle?.turnSignal === 'hazard'
                     ? 'hazard-active bg-red-950 text-red-100 border-red-400'
-                    : 'bg-slate-900/85 text-slate-200 border-slate-600'
+                    : TOUCH_IDLE
                 }`}
                 aria-label="Аварийка"
               >
@@ -517,7 +531,7 @@ export const HUD: React.FC<HUDProps> = ({
                 id="btn-toggle-headlights"
                 onClick={onToggleHeadlights}
                 className={`${QUICK_BTN} ${
-                  headlightTone(playerVehicle?.headlights) ?? 'bg-slate-900/85 text-slate-200 border-slate-600'
+                  headlightTone(playerVehicle?.headlights) ?? TOUCH_IDLE
                 }`}
                 aria-label={`Фары: ${headlightLabel(playerVehicle?.headlights)}`}
               >
@@ -528,7 +542,7 @@ export const HUD: React.FC<HUDProps> = ({
                 id="btn-repair-car"
                 onClick={onRepairVehicle}
                 disabled={repairDisabled}
-                className={`${QUICK_BTN} bg-slate-900/85 text-cyan-300 border-cyan-500/40 disabled:opacity-40`}
+                className={`${QUICK_BTN} ${TOUCH_IDLE} disabled:opacity-40`}
                 aria-label={`Ремонт авто. ${repairTitle}`}
               >
                 <Wrench className="h-4 w-4" aria-hidden="true" />
@@ -544,32 +558,26 @@ export const HUD: React.FC<HUDProps> = ({
         <div className={`flex w-full ${isTouchDevice ? 'pr-[134px]' : ''}`}>
           <div
             id="active-mission-hud-card"
-            className="pointer-events-auto bg-slate-950/95 border-2 border-amber-500/80 rounded-xl p-2 shadow-2xl w-full sm:max-w-sm"
+            className={`pointer-events-auto w-full border-l-2 !border-l-cyan-400 px-3 py-2 sm:max-w-sm ${PANEL}`}
           >
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <div className="flex items-center gap-1.5 text-amber-400 font-bold text-[11px]">
-                <Briefcase className="w-3.5 h-3.5 text-amber-400" />
-                <span>ТЕКУЩЕЕ ЗАДАНИЕ</span>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-display text-[11px] font-semibold uppercase tracking-widest text-slate-400">Задание</span>
               {activeMission.currentSeconds !== undefined && (
-                <div className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  ⏱ {Math.floor(activeMission.currentSeconds / 60)}:
+                <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-amber-300">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  {Math.floor(activeMission.currentSeconds / 60)}:
                   {String(Math.floor(activeMission.currentSeconds % 60)).padStart(2, '0')}
-                </div>
+                </span>
               )}
             </div>
 
-            <h4 className="text-xs font-bold text-slate-100 mb-0.5 truncate">{activeMission.titleRu}</h4>
+            <h4 className="truncate text-sm font-bold text-white">{activeMission.titleRu}</h4>
 
-            <div className="flex items-center justify-between pt-1 text-xs">
-              <span className="text-emerald-400 font-mono font-bold">
+            <div className="flex items-center justify-between pt-0.5 font-mono text-xs tabular-nums">
+              <span className="font-bold text-emerald-400">
                 +{activeMission.rewardMoney.toLocaleString()} ₽
               </span>
-              {targetPoi && (
-                <span className="text-cyan-300 font-mono">
-                  {distToTarget} м
-                </span>
-              )}
+              {targetPoi && <span className="text-slate-300">{distToTarget} м</span>}
             </div>
           </div>
         </div>
@@ -608,222 +616,151 @@ export const HUD: React.FC<HUDProps> = ({
             block of space. */}
         <div
           id="hud-controls-legend"
-          className="ml-28 w-[calc(100%-7rem)] bg-slate-950/95 border border-slate-800/80 rounded-xl shadow-xl sm:ml-32 sm:w-full sm:max-w-md text-[11px] font-mono text-slate-300"
+          className={`ml-28 w-[calc(100%-7rem)] text-[11px] text-slate-300 sm:ml-32 sm:w-full sm:max-w-md ${PANEL}`}
         >
           <button
             id="btn-toggle-controls-legend"
             onClick={() => setShowControlsHelp((prev) => !prev)}
-            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 cursor-pointer"
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 focus-visible:outline-2 focus-visible:outline-cyan-400"
             aria-expanded={showControlsHelp}
           >
-            <span className="flex items-center gap-1.5 min-w-0 text-left truncate">
-              <span className="text-xs font-bold text-cyan-400 tracking-wider uppercase shrink-0">Управление</span>
+            <span className="flex min-w-0 items-center gap-2 truncate text-left">
+              <span className="shrink-0 font-display text-xs font-semibold uppercase tracking-widest text-white">Управление</span>
               {!showControlsHelp && (
-                <span className="text-slate-400 truncate">
-                  {isTouchDevice ? (
-                    <>Джойстик — руль/газ · <span className="text-amber-400 font-bold">[E]</span> сесть/выйти</>
-                  ) : (
-                    <><span className="text-amber-400 font-bold">[W]</span> газ · <span className="text-amber-400 font-bold">[S]</span> тормоз/назад · <span className="text-amber-400 font-bold">[Space]</span> тормоз · <span className="text-amber-400 font-bold">[Shift]</span> ручник</>
-                  )}
+                <span className="truncate text-slate-400">
+                  <kbd className={TOOL_KEY}>W</kbd> газ <kbd className={TOOL_KEY}>S</kbd> назад <kbd className={TOOL_KEY}>Space</kbd> тормоз
                 </span>
               )}
             </span>
-            {showControlsHelp ? <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" /> : <ChevronUp className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
+            {showControlsHelp ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
           </button>
 
           {showControlsHelp && (
-            <div className="px-2.5 pb-2.5 max-h-40 sm:max-h-none overflow-y-auto sm:overflow-visible space-y-1 border-t border-slate-800 pt-2">
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                  <div>
-                    <span className="text-amber-400 font-bold">[W/↑]</span> Газ, <span className="text-amber-400 font-bold">[A/D]</span> Руль
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[S]</span> Задний ход
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[E]</span> Сесть / Выйти
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[Q / Z]</span> Поворотники
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[X]</span> Аварийка
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[SPACE/↓]</span> Тормоз
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[SHIFT]</span> Ручник / Дрифт
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[H]</span> Гудок / Сигнал
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[L]</span> Фары (Ближний/Дальний)
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[J]</span> Сирена (Скорая/ДПС)
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[R]</span> Починить машину
-                  </div>
-                  <div>
-                    <span className="text-amber-400 font-bold">[T]</span> День / Ночь
-                  </div>
+            <dl className="grid max-h-40 grid-cols-2 gap-x-3 gap-y-1.5 overflow-y-auto border-t border-white/10 px-3 py-2.5 sm:max-h-none">
+              {CONTROL_HELP.map(([key, label]) => (
+                <div key={key} className="flex items-center gap-2">
+                  <dt><kbd className={TOOL_KEY}>{key}</kbd></dt>
+                  <dd className="truncate">{label}</dd>
                 </div>
-            </div>
+              ))}
+            </dl>
           )}
         </div>
 
         {/* Bottom-Right Driving Actions + Instrument Pod */}
         <div className="flex flex-col items-stretch gap-1.5 w-full sm:w-80 max-w-full">
           {(inVehicle || canEnterVehicle) && (
-            <button
-              id="btn-enter-exit-vehicle"
-              onClick={onToggleEnterExitVehicle}
-              className="self-end min-h-8 flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-black font-bold px-2.5 py-1 rounded-lg shadow-xl transition-transform active:scale-95 cursor-pointer"
-            >
-              <Car className="w-3.5 h-3.5" />
-              <span className="font-mono text-[11px]">{inVehicle ? '[E] Выйти' : '[E] Сесть'}</span>
-            </button>
+            <div className={`${TOOL_GROUP} self-end`}>
+              <button id="btn-enter-exit-vehicle" onClick={onToggleEnterExitVehicle} className={TOOL_BTN}>
+                <Car className="h-4 w-4" aria-hidden="true" />
+                <span className="text-xs font-semibold">{inVehicle ? 'Выйти' : 'Сесть'}</span>
+                <kbd className={TOOL_KEY}>E</kbd>
+              </button>
+            </div>
           )}
 
-          <div
-            id="hud-instrument-pod"
-            className="bg-slate-950/95 border-2 border-slate-700/80 rounded-xl sm:rounded-2xl p-2 sm:p-2.5 shadow-2xl w-full space-y-1.5 sm:space-y-2"
-          >
-          {/* Top Row: Speedometer + Gear + Vehicle Name */}
-          <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-            <div className="flex items-baseline gap-1">
-              <span className="text-2xl sm:text-3xl font-extrabold font-mono text-cyan-400 tracking-tight drop-shadow-[0_0_10px_#22d3ee]">
-                {speedKmH}
-              </span>
-              <span className="text-xs font-mono text-slate-400 font-bold whitespace-nowrap">КМ/Ч</span>
-            </div>
-
-            <div className="text-right">
-              <div className="max-w-40 text-xs sm:text-sm font-bold text-slate-100 truncate">
-                {vehicleConfig ? vehicleConfig.nameRu : playerChar.name}
+          <div id="hud-instrument-pod" className={`w-full space-y-2 p-2.5 ${PANEL}`}>
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div className="flex items-baseline gap-1">
+                <span className="font-mono text-3xl font-bold tabular-nums text-white">{speedKmH}</span>
+                <span className="whitespace-nowrap text-[11px] text-slate-400">км/ч</span>
               </div>
-              <div className="text-[11px] sm:text-xs font-mono text-amber-400">
-                <span className="hidden sm:inline">Передача: </span><span className="font-bold text-cyan-300">{gear}</span>
+              <div className="min-w-0 text-right">
+                <div className="truncate font-display text-sm font-semibold text-white">
+                  {vehicleConfig ? vehicleConfig.nameRu : playerChar.name}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Передача <span className="font-mono font-bold text-white">{gear}</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Condition / Durability Health Bar */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-slate-400 flex items-center gap-1">
-                <Wrench className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="sm:hidden">Состояние</span><span className="hidden sm:inline">Состояние (Condition):</span>
-              </span>
-              <span
-                className={`font-bold ${
-                  condition > 60
-                    ? 'text-emerald-400'
-                    : condition > 30
-                    ? 'text-amber-400'
-                    : 'text-rose-500 animate-pulse'
-                }`}
+            {/* Condition */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Состояние</span>
+                <span
+                  className={`font-mono font-bold tabular-nums ${
+                    condition > 60 ? 'text-emerald-400' : condition > 30 ? 'text-amber-400' : 'text-rose-500 animate-pulse'
+                  }`}
+                >
+                  {condition}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-200 ${
+                    condition > 60 ? 'bg-emerald-400' : condition > 30 ? 'bg-amber-400' : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${Math.max(0, condition)}%` }}
+                />
+              </div>
+            </div>
+
+            <button
+              id="btn-repair-car"
+              onClick={onRepairVehicle}
+              disabled={repairDisabled}
+              title={economy ? `${repairTitle} · баланс ${formatRubles(playerChar.money)}` : repairTitle}
+              className={`${CHIP_BTN} ${CHIP_IDLE} w-full px-3 py-1.5`}
+            >
+              <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Ремонт</span>
+              <kbd className={TOOL_KEY}>R</kbd>
+              <span className="text-emerald-300">{needsRepair ? (economy ? formatRubles(repairPrice) : 'бесплатно') : 'цела'}</span>
+            </button>
+
+            {/* Turn signals, headlights, hazard */}
+            <div className="flex items-stretch gap-1.5">
+              <button
+                id="btn-turn-left"
+                onClick={() => onToggleTurnSignal('left')}
+                className={`${CHIP_BTN} min-h-10 flex-1 ${playerVehicle?.turnSignal === 'left' ? SIGNAL_ON : CHIP_IDLE}`}
+                title="Левый поворотник [Q]"
+                aria-label="Левый поворотник"
               >
-                {condition}%
-              </span>
-            </div>
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <kbd className={TOOL_KEY}>Q</kbd>
+              </button>
 
-            {/* Health Track */}
-            <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden p-0.5 border border-slate-700">
-              <div
-                className={`h-full rounded-full transition-all duration-200 ${
-                  condition > 60
-                    ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                    : condition > 30
-                    ? 'bg-gradient-to-r from-amber-500 to-orange-400'
-                    : 'bg-gradient-to-r from-rose-600 to-red-500'
+              <button
+                id="btn-toggle-headlights"
+                onClick={onToggleHeadlights}
+                className={`${CHIP_BTN} min-h-10 flex-[2] ${headlightTone(playerVehicle?.headlights) ?? CHIP_IDLE}`}
+                title={`${headlightLabel(playerVehicle?.headlights)} — переключить [L]`}
+                aria-label={`Фары: ${headlightLabel(playerVehicle?.headlights)}`}
+              >
+                <BeamIcon mode={playerVehicle?.headlights ?? 0} className="h-4 w-4" />
+                <span className="hidden sm:inline">
+                  {playerVehicle?.headlights === 2 ? 'Дальний' : playerVehicle?.headlights === 1 ? 'Ближний' : 'Фары'}
+                </span>
+                <kbd className={TOOL_KEY}>L</kbd>
+              </button>
+
+              <button
+                id="btn-turn-right"
+                onClick={() => onToggleTurnSignal('right')}
+                className={`${CHIP_BTN} min-h-10 flex-1 ${playerVehicle?.turnSignal === 'right' ? SIGNAL_ON : CHIP_IDLE}`}
+                title="Правый поворотник [Z]"
+                aria-label="Правый поворотник"
+              >
+                <kbd className={TOOL_KEY}>Z</kbd>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              <button
+                id="btn-hazard-lights"
+                onClick={() => onToggleTurnSignal('hazard')}
+                className={`${CHIP_BTN} min-h-10 px-2 ${
+                  playerVehicle?.turnSignal === 'hazard' ? 'hazard-active border-red-400 bg-red-950 text-red-100' : CHIP_IDLE
                 }`}
-                style={{ width: `${Math.max(0, condition)}%` }}
-              />
+                title="Аварийка [X]"
+                aria-label="Аварийка"
+              >
+                <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                <kbd className={TOOL_KEY}>X</kbd>
+              </button>
             </div>
-          </div>
-
-          {/* Quick Repair Button */}
-          <button
-            id="btn-repair-car"
-            onClick={onRepairVehicle}
-            disabled={repairDisabled}
-            title={economy ? `${repairTitle} · баланс ${formatRubles(playerChar.money)}` : repairTitle}
-            className="w-full flex items-center justify-center gap-1.5 text-xs font-mono font-bold py-1 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Wrench className="w-3.5 h-3.5" />
-            <span className="sm:hidden">Ремонт [R]</span><span className="hidden sm:inline">Ремонт авто [R]</span>
-            <span className="text-emerald-300">{needsRepair ? (economy ? formatRubles(repairPrice) : 'бесплатно') : 'цела'}</span>
-          </button>
-
-          {/* Headlights & Turn Signal Controls Bar (Screenshot Match) */}
-          <div className="flex items-center justify-between gap-1 pt-0.5 sm:gap-1.5 sm:pt-1">
-            {/* Turn Signal Left */}
-            <button
-              id="btn-turn-left"
-              onClick={() => onToggleTurnSignal('left')}
-              className={`flex-1 min-h-10 py-1 px-1.5 rounded text-xs font-mono font-bold border transition-colors cursor-pointer text-center ${
-                playerVehicle?.turnSignal === 'left'
-                  ? 'bg-amber-500 text-black border-amber-400 animate-pulse'
-                  : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
-            >
-              ← Q
-            </button>
-
-            {/* Headlights Mode Toggle */}
-            <button
-              id="btn-toggle-headlights"
-              onClick={onToggleHeadlights}
-              className={`flex-[2] min-h-10 py-1 px-1 sm:px-2 rounded text-xs font-mono font-bold border transition-[color,background-color,border-color,box-shadow,transform] duration-200 active:scale-[0.97] cursor-pointer flex items-center justify-center gap-1 ${
-                headlightTone(playerVehicle?.headlights) ?? 'bg-slate-900 text-slate-400 border-slate-700 hover:bg-slate-800'
-              }`}
-              title={`${headlightLabel(playerVehicle?.headlights)} — переключить [L]`}
-              aria-label={`Фары: ${headlightLabel(playerVehicle?.headlights)}`}
-            >
-              <BeamIcon mode={playerVehicle?.headlights ?? 0} className="w-4 h-4" />
-              <span className="hidden sm:inline">
-                {playerVehicle?.headlights === 2
-                  ? 'Дальний (L)'
-                  : playerVehicle?.headlights === 1
-                  ? 'Ближний (L)'
-                  : 'Фары выкл (L)'}
-              </span>
-              <span className="sm:hidden">L</span>
-            </button>
-
-            {/* Turn Signal Right */}
-            <button
-              id="btn-turn-right"
-              onClick={() => onToggleTurnSignal('right')}
-              className={`flex-1 min-h-10 py-1 px-1.5 rounded text-xs font-mono font-bold border transition-colors cursor-pointer text-center ${
-                playerVehicle?.turnSignal === 'right'
-                  ? 'bg-amber-500 text-black border-amber-400 animate-pulse'
-                  : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
-            >
-              Z →
-            </button>
-
-            {/* Hazard Lights (X) */}
-            <button
-              id="btn-hazard-lights"
-              onClick={() => onToggleTurnSignal('hazard')}
-              className={`min-h-10 py-1 px-2 rounded text-xs font-mono font-bold border transition-colors cursor-pointer ${
-                playerVehicle?.turnSignal === 'hazard'
-                ? 'hazard-active bg-red-950 text-red-100 border-red-400'
-                  : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
-              title="Hazard Lights [X]"
-            >
-              <span className="inline-flex items-center gap-1">
-                <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> X
-              </span>
-            </button>
-          </div>
           </div>
         </div>
       </div>

@@ -15,7 +15,7 @@ export interface ModeRules {
   pedestrianPenalty: boolean;
   /** The WebSocket room. Career money lives on the client, so it stays offline. */
   multiplayer: boolean;
-  /** Fullscreen menus (Esc, map) stop the world. A shared room cannot pause. */
+  /** Fullscreen menu pages (Esc, map, missions, garage) stop the world. A shared room cannot pause. */
   pauseInMenu: boolean;
 }
 

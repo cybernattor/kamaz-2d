@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Gauge, Moon, Play, SlidersHorizontal, Sun, Volume2, VolumeX } from 'lucide-react';
 import { MenuTab, MenuTabBar } from './MenuTabBar';
+import { KeyHints } from './MenuPage';
 
 // Esc menu: same fullscreen shell and top tabs as the map (M), so the two
 // read as pages of one menu. The game stays visible, dimmed, behind it.
@@ -106,12 +107,9 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
         </div>
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 bg-gradient-to-t from-slate-950/95 to-transparent px-4 pb-3 pt-8 text-[11px] text-slate-400">
-        <span><kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">Esc</kbd> продолжить</span>
-        <span><kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">M</kbd> карта</span>
-        <span><kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">G</kbd> гараж</span>
-        {economy && <span><kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">J</kbd> задания</span>}
-      </div>
+      <KeyHints
+        hints={[['Esc', 'продолжить'], ['M', 'карта'], ['G', 'гараж'], ...(economy ? [['J', 'задания'] as [string, string]] : [])]}
+      />
     </div>
   );
 };

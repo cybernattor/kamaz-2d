@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { PointOfInterest, RemotePlayer, VehicleInstance } from '../types';
 import { CityMap, WORLD_SIZE } from '../game/cityMap';
+import { CHIP_BTN, PANEL, TOOL_KEY } from './ui';
 
 interface MinimapProps {
   playerX: number;
@@ -256,7 +257,7 @@ export const Minimap: React.FC<MinimapProps> = ({
   return (
     <div
       id="hud-minimap-container"
-      className="relative bg-slate-950/95 border-2 border-slate-700/80 rounded-xl overflow-hidden shadow-2xl p-1"
+      className={`relative overflow-hidden p-1 ${PANEL}`}
       style={{ width: MAP_SIZE + 8, height: MAP_SIZE + 8 }}
     >
       <div className="relative w-full h-full bg-slate-900/90 rounded-lg overflow-hidden">
@@ -264,10 +265,11 @@ export const Minimap: React.FC<MinimapProps> = ({
         <button
           id="btn-open-full-map"
           onClick={onOpenFullMap}
-          className="absolute bottom-1 right-1 min-h-7 bg-slate-900/90 hover:bg-slate-800 text-[10px] text-cyan-300 font-mono px-1.5 py-0.5 rounded border border-slate-700 flex items-center gap-1 cursor-pointer transition-colors"
+          className={`${CHIP_BTN} absolute bottom-1 right-1 min-h-7 border-white/10 bg-slate-950/85 px-1.5 py-0.5 !text-[10px] text-slate-200 hover:bg-slate-800`}
           title="Открыть карту [M]"
         >
-          <span>Карта [M]</span>
+          <span>Карта</span>
+          <kbd className={`${TOOL_KEY} pointer-coarse:hidden`}>M</kbd>
         </button>
       </div>
     </div>
