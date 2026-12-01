@@ -66,6 +66,11 @@ const WALL_HEAD_ON = 0.9;
 // share of speed scrubbed off per radian turned.
 const WALL_ALIGN_RATE = 5;
 const WALL_SCRAPE_LOSS = 0.3;
+// The player's car only scrapes along a wall it meets nearly side on (sine of
+// the incidence, ~20 degrees). Any steeper and it runs into it, as a car does:
+// it keeps its heading and bounces off, or just stops if it was crawling.
+const WALL_GRAZE_INTO = Math.sin(0.35);
+const WALL_CREEP_SPEED = 2.5;
 const WALKER_RADIUS = 10;
 /** A slide this large (rad) leaves rubber on the ground and squeals. */
 const VISIBLE_SLIDE = 0.06;
@@ -89,6 +94,12 @@ function respondToWall(vehicle: VehicleInstance, contact: { x: number; y: number
   const normalPart = headingX * contact.x + headingY * contact.y;
   const into = Math.max(0, -normalPart);
   if (into === 0) return;
+  // Turning the car along the wall from a steep hit threw it off the spot and
+  // drove it away instead of crashing it.
+  if (vehicle.isPlayer && into > WALL_GRAZE_INTO) {
+    vehicle.speed = Math.abs(vehicle.speed) < WALL_CREEP_SPEED ? 0 : -vehicle.speed * 0.2;
+    return;
+  }
   if (into > WALL_HEAD_ON) {
     vehicle.speed = -vehicle.speed * 0.2;
     return;
