@@ -1217,6 +1217,7 @@ export default function App() {
         onOpenPauseMenu={() => setShowPauseMenu(true)}
         onOpenGarage={() => setShowGarage(true)}
         economy={MODE_RULES[gameMode].economy}
+        multiplayer={MODE_RULES[gameMode].multiplayer}
         onOpenMissions={() => (MODE_RULES[gameMode].economy ? setShowMissions(true) : notifyModeLocked('missions'))}
         onOpenMultiplayer={() => (MODE_RULES[gameMode].multiplayer ? setShowChat(true) : notifyModeLocked('multiplayer'))}
         onRepairVehicle={repairVehicle}
