@@ -1,4 +1,4 @@
-import { CityMap, MapRect, WORLD_SIZE } from '../src/game/cityMap';
+import { CityMap, MapRect, WORLD_SIZE, isBackdropZone } from '../src/game/cityMap';
 
 const map = new CityMap();
 const failures: string[] = [];
@@ -71,6 +71,39 @@ for (const road of map.roads) {
 const second = new CityMap();
 if (JSON.stringify(map.destructibles) !== JSON.stringify(second.destructibles)) {
   failures.push('destructible layout is not deterministic between CityMap instances');
+}
+
+// 8. Parks, water, yards, tracks and the runway are places of their own: no
+// house, road, POI or other such zone covers them, or they are not seen. Hills
+// and desert are the backdrop and are exempt.
+const zones = map.decorations.filter((zone) => !isBackdropZone(zone));
+for (const zone of zones) {
+  const house = map.buildings.find((building) => overlaps(building, zone));
+  if (house) failures.push(`zone ${zone.id} has house ${house.id} on it`);
+  const clearance = map.clearanceToRoads(zone);
+  if (clearance < 26) failures.push(`zone ${zone.id} lies ${(26 - clearance).toFixed(0)}px under a road or its sidewalk`);
+  const poi = map.pois.find((candidate) => overlaps(zone, candidate));
+  if (poi) failures.push(`zone ${zone.id} is covered by ${poi.id}`);
+  const other = zones.find((candidate) => candidate !== zone && overlaps(zone, candidate));
+  if (other) failures.push(`zone ${zone.id} overlaps zone ${other.id}`);
+  if (zone.type === 'water' || zone.type === 'rail' || zone.type === 'airport') {
+    const prop = map.destructibles.find((candidate) => overlaps(zone, candidate));
+    if (prop) failures.push(`zone ${zone.id} has prop ${prop.id} on it`);
+  }
+}
+
+// Zones are painted in list order: a backdrop listed later would bury them.
+const lastBackdrop = Math.max(...map.decorations.map((zone, index) => (isBackdropZone(zone) ? index : -1)));
+for (const zone of zones) {
+  if (map.decorations.indexOf(zone) < lastBackdrop) failures.push(`zone ${zone.id} is painted under a backdrop`);
+}
+
+// 9. A footpath runs through a green zone from end to end, never under asphalt
+// or through a house.
+for (const trail of map.scenicRoutes) {
+  const home = zones.find((zone) => trail.points.every((point) =>
+    Math.abs(point.x - zone.x) <= zone.width / 2 && Math.abs(point.y - zone.y) <= zone.height / 2));
+  if (!home || (home.type !== 'park' && home.type !== 'forest')) failures.push(`${trail.id} leaves its green zone`);
 }
 
 if (failures.length > 0) {

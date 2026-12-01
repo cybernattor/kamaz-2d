@@ -64,7 +64,9 @@ function main() {
   const wallVictim: VehicleInstance = {
     ...npc,
     id: 'wall-crash-npc',
-    x: building.x,
+    // Nose just into the west face, driving at it. Dropped on the centre, the
+    // contact direction depended on the proportions of whichever house is first.
+    x: building.x - building.width / 2 - 18,
     y: building.y,
     speed: 8,
     angle: 0,

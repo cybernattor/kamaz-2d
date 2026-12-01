@@ -215,6 +215,12 @@ export const rectToPolylineDistance = (rect: MapRect, points: RoadPoint[]) => {
 /** Sidewalk gap kept between any static object and the drivable surface. */
 const SIDEWALK_APRON = 26;
 
+/**
+ * Hills and desert are the landscape behind the city: roads and houses lie on
+ * them. Every other zone is a place of its own and keeps its ground clear.
+ */
+export const isBackdropZone = (zone: Pick<MapDecoration, 'type'>) => zone.type === 'hills' || zone.type === 'desert';
+
 /** Depot parking and its way out to the driveway: players spawn here, so no props. */
 export const DEPOT_PARKING: MapRect = { x: 1030, y: 1005, width: 390, height: 260 };
 
@@ -763,13 +769,14 @@ export class CityMap {
       },
     ];
 
-    // 3. City Blocks & Buildings (Filling blocks between roads)
-    this.generateCityBlocks();
-
-    // 4. Parks, water and industrial yards keep the city from becoming a
-    // uniform grid of identical crossroads.
+    // 3. Parks, water and industrial yards keep the city from becoming a
+    // uniform grid of identical crossroads. They come before the buildings,
+    // which have to leave their ground free.
     this.generateMapDecorations();
     this.generateScenicRoutes();
+
+    // 4. City Blocks & Buildings (Filling blocks between roads)
+    this.generateCityBlocks();
     this.assignRoadDistricts();
     this.buildRoadNetwork();
     this.computeGradeCrossings();
@@ -1159,7 +1166,7 @@ export class CityMap {
             // Buildings are solid AABB colliders, so one inside a POI would wall
             // off a loading zone the missions expect to be driveable.
             if (this.pois.some((poi) => this.overlapsRect(footprint, poi, 24))) continue;
-            if (this.decorations.some((zone) => zone.type === 'water' && this.overlapsRect(footprint, zone))) continue;
+            if (this.decorations.some((zone) => !isBackdropZone(zone) && this.overlapsRect(footprint, zone, 8))) continue;
             if (this.buildings.some((other) => this.overlapsRect(footprint, other))) continue;
 
             const theme = buildingColors[(cx * 3 + cy * 2 + bx + by) % buildingColors.length];
@@ -1180,62 +1187,13 @@ export class CityMap {
     }
   }
 
+  /**
+   * Zones are painted in this order, so the backdrops come first. Every other
+   * zone (see isBackdropZone) sits on ground that no road or POI covers, or most
+   * of what it draws would never be seen.
+   */
   private generateMapDecorations() {
     this.decorations = [
-      {
-        id: 'zone_lake_district',
-        type: 'water',
-        x: 310,
-        y: 310,
-        width: 270,
-        height: 240,
-        label: 'Озёрный район',
-      },
-      {
-        id: 'zone_central_park',
-        type: 'park',
-        x: 1800,
-        y: 2050,
-        width: 300,
-        height: 200,
-        label: 'Центральный парк',
-      },
-      {
-        id: 'zone_forest_promenade',
-        type: 'forest',
-        x: 310,
-        y: 2600,
-        width: 270,
-        height: 380,
-        label: 'Лесная аллея',
-      },
-      {
-        id: 'zone_industrial_yard',
-        type: 'industrial',
-        x: 1800,
-        y: 3300,
-        width: 430,
-        height: 260,
-        label: 'Промышленный двор',
-      },
-      {
-        id: 'zone_logistics_plaza',
-        type: 'plaza',
-        x: 3290,
-        y: 310,
-        width: 250,
-        height: 230,
-        label: 'Транспортная площадь',
-      },
-      {
-        id: 'zone_downtown_blocks',
-        type: 'plaza',
-        x: 1600,
-        y: 1300,
-        width: 820,
-        height: 600,
-        label: 'Деловой центр и рынок',
-      },
       {
         id: 'zone_desert_flats',
         type: 'desert',
@@ -1255,39 +1213,74 @@ export class CityMap {
         label: 'Холмы и сосновый лес',
       },
       {
+        id: 'zone_lake_district',
+        type: 'water',
+        x: 165,
+        y: 185,
+        width: 160,
+        height: 180,
+        label: 'Озёрный район',
+      },
+      {
+        id: 'zone_central_park',
+        type: 'park',
+        x: 1800,
+        y: 2050,
+        width: 300,
+        height: 200,
+        label: 'Центральный парк',
+      },
+      {
+        id: 'zone_forest_promenade',
+        type: 'forest',
+        x: 257,
+        y: 2600,
+        width: 250,
+        height: 285,
+        label: 'Лесная аллея',
+      },
+      {
+        id: 'zone_industrial_yard',
+        type: 'industrial',
+        x: 1800,
+        y: 3345,
+        width: 430,
+        height: 200,
+        label: 'Промышленный двор',
+      },
+      {
+        id: 'zone_logistics_plaza',
+        type: 'plaza',
+        x: 3310,
+        y: 296,
+        width: 210,
+        height: 190,
+        label: 'Транспортная площадь',
+      },
+      {
         id: 'zone_rail_corridor',
         type: 'rail',
-        x: 800,
+        x: 950,
         y: 383,
-        width: 1250,
+        width: 420,
         height: 70,
         label: 'Железнодорожный коридор',
       },
       {
         id: 'zone_airport_runway',
         type: 'airport',
-        x: 2760,
-        y: 700,
-        width: 820,
-        height: 230,
+        x: 2600,
+        y: 410,
+        width: 500,
+        height: 120,
         label: 'ВПП грузового аэропорта',
       },
     ];
   }
 
+  /** Footpaths inside the green zones. A path under a road would never be seen. */
   private generateScenicRoutes() {
     this.scenicRoutes = [
-      {
-        id: 'trail-lake-loop',
-        label: 'Озёрная грунтовка',
-        points: [
-          { x: 150, y: 590 },
-          { x: 250, y: 575 },
-          { x: 500, y: 590 },
-          { x: 545, y: 720 },
-          { x: 500, y: 820 },
-        ],
-      },
       {
         id: 'trail-park-loop',
         label: 'Парковая дорожка',
@@ -1304,23 +1297,12 @@ export class CityMap {
         id: 'trail-forest-promenade',
         label: 'Лесная дорожка',
         points: [
-          { x: 170, y: 2450 },
-          { x: 280, y: 2380 },
-          { x: 500, y: 2440 },
-          { x: 520, y: 2720 },
-          { x: 360, y: 2980 },
-          { x: 180, y: 2900 },
-        ],
-      },
-      {
-        id: 'trail-industrial-access',
-        label: 'Служебный проезд',
-        points: [
-          { x: 1510, y: 3220 },
-          { x: 1700, y: 3150 },
-          { x: 2150, y: 3160 },
-          { x: 2310, y: 3300 },
-          { x: 2180, y: 3450 },
+          { x: 150, y: 2490 },
+          { x: 230, y: 2475 },
+          { x: 360, y: 2520 },
+          { x: 345, y: 2640 },
+          { x: 230, y: 2720 },
+          { x: 150, y: 2690 },
         ],
       },
     ];
@@ -1336,6 +1318,9 @@ export class CityMap {
     if (this.clearanceToRoads(rect) < apron) return false;
     if (this.overlapsRect(rect, DEPOT_PARKING)) return false;
     if (this.buildings.some((building) => this.overlapsRect(rect, building, 6))) return false;
+    // Nothing to knock over in the lake, on the tracks or on the runway.
+    if (this.decorations.some((zone) => (zone.type === 'water' || zone.type === 'rail' || zone.type === 'airport')
+      && this.overlapsRect(rect, zone, 4))) return false;
     return !this.destructibles.some((prop) => this.overlapsRect(rect, prop, 8));
   }
 
