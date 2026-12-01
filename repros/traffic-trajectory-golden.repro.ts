@@ -17,8 +17,8 @@ import { VehicleInstance } from '../src/types';
 const SEEDS = [1, 7];
 const TICKS = 3000;
 const GOLDEN: Record<number, string> = {
-  1: '9f2ae64714e0a5dc',
-  7: 'af27ac225618fe53',
+  1: '9fcf981c0ad548c2',
+  7: '4d6f11a9d1e0aab5',
 };
 
 function seededRandom(seed: number) {

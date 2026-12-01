@@ -5,6 +5,25 @@ import { colorNumber } from './pixiUtils';
 
 /** Pure Graphics drawing for sprite templates; no renderer state involved. */
 
+/** Every wheel is this size and sits under the body, half of it showing. */
+export const WHEEL_LENGTH = 12;
+export const WHEEL_WIDTH = 6;
+/** Axles sit this share of the half length ahead of and behind the middle. */
+const AXLE_SHARE = 0.62;
+/** The front wheels are drawn turned by this share of the real steering angle,
+ *  which at full lock (35 degrees) looked broken from above. */
+const WHEEL_TURN_SHARE = 0.65;
+
+/** Where the two front wheels sit and how far they are turned. */
+export function frontWheelPoses(vehicle: Pick<VehicleInstance, 'type' | 'steeringAngle'>) {
+  const config = VEHICLE_CONFIGS[vehicle.type] || VEHICLE_CONFIGS.sedan;
+  return ([-1, 1] as const).map((side) => ({
+    x: (config.length / 2) * AXLE_SHARE,
+    y: side * (config.width / 2),
+    rotation: vehicle.steeringAngle * WHEEL_TURN_SHARE,
+  }));
+}
+
 export function drawProp(graphics: Graphics, prop: DestructibleObject) {
   graphics.clear();
   if (prop.type === 'crate') {
@@ -41,8 +60,9 @@ export function drawVehicle(graphics: Graphics, vehicle: VehicleInstance) {
   graphics.clear();
 
   const wheelColor = 0x111827;
-  graphics.rect(-halfLength * 0.58, -halfWidth - 3, 12, 6).fill(wheelColor);
-  graphics.rect(-halfLength * 0.58, halfWidth - 3, 12, 6).fill(wheelColor);
+  for (const side of [-1, 1]) {
+    graphics.rect(-halfLength * AXLE_SHARE - WHEEL_LENGTH / 2, side * halfWidth - WHEEL_WIDTH / 2, WHEEL_LENGTH, WHEEL_WIDTH).fill(wheelColor);
+  }
 
   // Each class gets one strong top-down cue that survives the normal game
   // zoom. The scene is too dense for fussy detail: silhouette and livery

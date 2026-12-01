@@ -22,6 +22,7 @@ import { MultiplayerClient } from './network/multiplayerClient';
 import { sound } from './audio/soundEngine';
 import { HUD } from './components/HUD';
 import { MainMenu } from './components/MainMenu';
+import { stepZoom, wheelZoomStep } from './game/cameraZoom';
 import { GameMode, MODE_LABELS, MODE_RULES, START_REPUTATION, MAX_REPUTATION, debtInterest, isSimulationPaused, pedestrianHitPenalty } from './game/gameMode';
 import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
@@ -516,9 +517,9 @@ export default function App() {
         playerVehicleRef.current.isHonking = true;
         sound.startHorn(playerVehicleRef.current.type.startsWith('kamaz'));
       } else if (e.code === 'Minus') {
-        setZoom((prev) => Math.max(0.6, prev - 0.1));
+        setZoom((prev) => stepZoom(prev, -1));
       } else if (e.code === 'Equal') {
-        setZoom((prev) => Math.min(1.5, prev + 0.1));
+        setZoom((prev) => stepZoom(prev, 1));
       }
     };
 
@@ -634,6 +635,23 @@ export default function App() {
       isNightRef.current = next;
       return next;
     });
+  }, []);
+
+  // Mouse wheel over the game zooms the camera. The listener sits on the game
+  // canvas, so scrolling a list or the full map never moves the camera.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let carry = 0;
+    const onWheel = (e: WheelEvent) => {
+      // Ctrl + wheel (and a touchpad pinch) stays the browser's own zoom.
+      if (e.ctrlKey || modalOpenRef.current) return;
+      const wheel = wheelZoomStep(carry, e.deltaY, e.deltaMode);
+      carry = wheel.carry;
+      if (wheel.step !== 0) setZoom((prev) => stepZoom(prev, wheel.step));
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: true });
+    return () => canvas.removeEventListener('wheel', onWheel);
   }, []);
 
   // Main 60 FPS Game Loop
@@ -1203,8 +1221,8 @@ export default function App() {
           setIsMuted((current) => !current);
         }}
         zoom={zoom}
-        onZoomIn={() => setZoom((prev) => Math.min(1.5, prev + 0.1))}
-        onZoomOut={() => setZoom((prev) => Math.max(0.6, prev - 0.1))}
+        onZoomIn={() => setZoom((prev) => stepZoom(prev, 1))}
+        onZoomOut={() => setZoom((prev) => stepZoom(prev, -1))}
         playerVehicle={inVehicle ? playerVehicleRef.current : null}
         playerChar={playerCharRef.current}
         inVehicle={inVehicle}

@@ -47,7 +47,9 @@ import {
 } from './nightLighting';
 import { LabelOverlay } from './pixiLabels';
 import { Bounds, colorNumber, isVisible, lineVisible } from './pixiUtils';
-import { drawProp, drawTrafficLight, drawVehicle, drawVehicleIndicators } from './pixiShapes';
+import {
+  WHEEL_LENGTH, WHEEL_WIDTH, drawProp, drawTrafficLight, drawVehicle, drawVehicleIndicators, frontWheelPoses,
+} from './pixiShapes';
 
 type EntityView = {
   container: Container;
@@ -80,7 +82,8 @@ const createEntityView = (layer: Container, texture?: Texture): EntityView => {
 const createSteeringWheelLayer = (layer: Container) => {
   const steeringWheels = new Container();
   steeringWheels.addChild(new Graphics(), new Graphics());
-  layer.addChild(steeringWheels);
+  // Under the body sprite, so the wheels never lie on top of the car.
+  layer.addChildAt(steeringWheels, 0);
   return steeringWheels;
 };
 
@@ -747,15 +750,13 @@ export class PixiGameRenderer {
   }
 
   private updateSteeringWheels(layer: Container, vehicle: VehicleInstance) {
-    const config = VEHICLE_CONFIGS[vehicle.type] || VEHICLE_CONFIGS.sedan;
-    const frontAxleX = (config.length / 2) * 0.65;
-    const halfWidth = config.width / 2;
+    const poses = frontWheelPoses(vehicle);
     const wheels = layer.children as Graphics[];
     for (const [index, wheel] of wheels.entries()) {
       wheel.clear();
-      wheel.rect(-5, -2, 10, 4).fill(0x090d16);
-      wheel.position.set(frontAxleX, index === 0 ? -halfWidth - 1 : halfWidth + 1);
-      wheel.rotation = vehicle.steeringAngle;
+      wheel.rect(-WHEEL_LENGTH / 2, -WHEEL_WIDTH / 2, WHEEL_LENGTH, WHEEL_WIDTH).fill(0x111827);
+      wheel.position.set(poses[index].x, poses[index].y);
+      wheel.rotation = poses[index].rotation;
     }
   }
 
