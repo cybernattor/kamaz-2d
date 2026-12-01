@@ -56,6 +56,49 @@ function getBuildingContact(vehicle: VehicleInstance, width: number, length: num
   return contact;
 }
 
+// How directly a car must face a wall (cosine, ~25 degrees from square on) to
+// stop and bounce. Anything shallower slides along it.
+const WALL_HEAD_ON = 0.9;
+// How fast a sliding car's nose is turned parallel to the wall (rad/s), and the
+// share of speed scrubbed off per radian turned.
+const WALL_ALIGN_RATE = 5;
+const WALL_SCRAPE_LOSS = 0.3;
+const WALKER_RADIUS = 10;
+
+/** Whether a walker standing at this point would overlap a building. */
+export const isInsideBuilding = (buildings: Building[], x: number, y: number) =>
+  buildings.some((b) => Math.abs(x - b.x) <= b.width / 2 + WALKER_RADIUS
+    && Math.abs(y - b.y) <= b.height / 2 + WALKER_RADIUS);
+
+/**
+ * Speed and heading after touching a wall whose normal (pointing at the car) is
+ * `contact`. Only the motion into the wall is taken away: a car moving along or
+ * away from it keeps its speed, so it never gets glued to a building.
+ */
+function respondToWall(vehicle: VehicleInstance, contact: { x: number; y: number }, delta: number) {
+  const travel = Math.sign(vehicle.speed);
+  const headingX = Math.cos(vehicle.angle) * travel;
+  const headingY = Math.sin(vehicle.angle) * travel;
+  const normalPart = headingX * contact.x + headingY * contact.y;
+  const into = Math.max(0, -normalPart);
+  if (into === 0) return;
+  if (into > WALL_HEAD_ON) {
+    vehicle.speed = -vehicle.speed * 0.2;
+    return;
+  }
+  // Turn the direction of travel toward the wall's tangent.
+  const tangentX = headingX - normalPart * contact.x;
+  const tangentY = headingY - normalPart * contact.y;
+  const toTangent = Math.atan2(
+    headingX * tangentY - headingY * tangentX,
+    headingX * tangentX + headingY * tangentY
+  );
+  const maxTurn = WALL_ALIGN_RATE * delta;
+  const turn = Math.max(-maxTurn, Math.min(maxTurn, toTangent));
+  vehicle.angle += turn;
+  vehicle.speed *= 1 - WALL_SCRAPE_LOSS * Math.abs(turn);
+}
+
 export class PhysicsEngine {
   private previousVehiclePositions = new Map<string, { x: number; y: number }>();
   public skidMarks: SkidMark[] = [];
@@ -366,22 +409,12 @@ export class PhysicsEngine {
       const nextX = player.x + dx * player.speed * 60 * delta;
       const nextY = player.y + dy * player.speed * 60 * delta;
 
-      // Check collision with buildings
-      let collides = false;
-      for (const b of buildings) {
-        if (
-          nextX >= b.x - b.width / 2 - 10 &&
-          nextX <= b.x + b.width / 2 + 10 &&
-          nextY >= b.y - b.height / 2 - 10 &&
-          nextY <= b.y + b.height / 2 + 10
-        ) {
-          collides = true;
-          break;
-        }
-      }
-
-      if (!collides) {
+      // Each axis moves on its own, so walking diagonally into a wall slides
+      // along it instead of stopping dead.
+      if (!isInsideBuilding(buildings, nextX, player.y)) {
         player.x = Math.max(80, Math.min(WORLD_SIZE - 80, nextX));
+      }
+      if (!isInsideBuilding(buildings, player.x, nextY)) {
         player.y = Math.max(80, Math.min(WORLD_SIZE - 80, nextY));
       }
     } else {
@@ -638,7 +671,9 @@ export class PhysicsEngine {
           v1.x += contact.x * contact.overlap;
           v1.y += contact.y * contact.overlap;
 
-          const impactSpeed = Math.abs(v1.speed);
+          // Only the speed into the wall counts as an impact: scraping along
+          // it at full speed does not damage the car.
+          const impactSpeed = Math.max(0, -(Math.cos(v1.angle) * contact.x + Math.sin(v1.angle) * contact.y) * v1.speed);
           if (impactSpeed > 3.0) {
             const bKey = `b_${v1.id}_${b.id}`;
             const lastBHit = this.lastImpactTime.get(bKey) ?? -Infinity;
@@ -649,11 +684,6 @@ export class PhysicsEngine {
               this.emitSparks(v1.x, v1.y, 14);
               sound.playCrash(Math.min(1.0, impactSpeed / 7));
 
-              // Same off-center-spin idea as the vehicle-vehicle case: hit a
-              // wall at an angle and the car should kick sideways, not just
-              // bounce straight back.
-              const wallAlignment = -Math.sin(v1.angle) * contact.x + Math.cos(v1.angle) * contact.y;
-              v1.angle -= wallAlignment * Math.min(1.6, (impactSpeed - 2.0) * 0.1);
               if (v1.isPlayer) v1.dazedTimer = Math.max(v1.dazedTimer || 0, Math.min(1.0, (impactSpeed - 2.0) * 0.07));
               // A serious solo crash also leaves an NPC driver beside the
               // wreck. Previously this callback only ran for vehicle-to-
@@ -667,7 +697,7 @@ export class PhysicsEngine {
               }
             }
           }
-          v1.speed = -v1.speed * 0.2;
+          respondToWall(v1, contact, delta);
         }
       }
 

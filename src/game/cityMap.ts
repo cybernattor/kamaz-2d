@@ -215,6 +215,9 @@ export const rectToPolylineDistance = (rect: MapRect, points: RoadPoint[]) => {
 /** Sidewalk gap kept between any static object and the drivable surface. */
 const SIDEWALK_APRON = 26;
 
+/** Depot parking and its way out to the driveway: players spawn here, so no props. */
+export const DEPOT_PARKING: MapRect = { x: 1030, y: 1005, width: 390, height: 260 };
+
 /**
  * Deterministic generator. Prop layout has to be identical on every client
  * because multiplayer only syncs destructibles by id, never by position.
@@ -1331,6 +1334,7 @@ export class CityMap {
   private isFreeGround(rect: MapRect, apron = SIDEWALK_APRON) {
     if (rect.x < 40 || rect.y < 40 || rect.x > WORLD_SIZE - 40 || rect.y > WORLD_SIZE - 40) return false;
     if (this.clearanceToRoads(rect) < apron) return false;
+    if (this.overlapsRect(rect, DEPOT_PARKING)) return false;
     if (this.buildings.some((building) => this.overlapsRect(rect, building, 6))) return false;
     return !this.destructibles.some((prop) => this.overlapsRect(rect, prop, 8));
   }
