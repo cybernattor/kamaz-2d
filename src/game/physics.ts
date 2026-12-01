@@ -72,6 +72,10 @@ const WALL_SCRAPE_LOSS = 0.3;
 const WALL_GRAZE_INTO = Math.sin(0.35);
 const WALL_CREEP_SPEED = 2.5;
 const WALKER_RADIUS = 10;
+/** Up to this speed (m/s, 9 km/h) a car only nudges a person; faster knocks them down. */
+const PEDESTRIAN_KNOCKDOWN_SPEED = 2.5;
+/** How far per step a nudged person slides sideways off a moving bumper. */
+const PEDESTRIAN_NUDGE_ASIDE = 1.5;
 /** A slide this large (rad) leaves rubber on the ground and squeals. */
 const VISIBLE_SLIDE = 0.06;
 
@@ -798,28 +802,33 @@ export class PhysicsEngine {
         if (Math.abs(pedDx) >= frontReach + sideReach || Math.abs(pedDy) >= frontReach + sideReach) continue;
 
         if (Math.abs(forward) < frontReach && Math.abs(lateral) < sideReach) {
-          if (Math.abs(v1.speed) <= 0.15) {
-            // A parked or stopped vehicle is still solid. Previously this
-            // branch did nothing, so walkers could visibly pass through the
-            // player's stationary truck. Resolve along the nearest edge
-            // without treating it as an impact or producing an injury line.
+          if (Math.abs(v1.speed) <= PEDESTRIAN_KNOCKDOWN_SPEED) {
+            // A stopped or crawling vehicle is solid but hurts nobody: move
+            // the person out along the nearest edge. No fall and no fine, or
+            // easing forward at walking pace counted as running someone over.
             const forwardClearance = frontReach - Math.abs(forward);
             const lateralClearance = sideReach - Math.abs(lateral);
             let resolvedForward = forward;
             let resolvedLateral = lateral;
+            const moving = Math.abs(v1.speed) > 0.15;
             if (forwardClearance <= lateralClearance) {
               resolvedForward = (forward >= 0 ? 1 : -1) * (frontReach + 2);
+              // Otherwise a rolling bumper would carry them along in front.
+              if (moving) resolvedLateral += lateral >= 0 ? PEDESTRIAN_NUDGE_ASIDE : -PEDESTRIAN_NUDGE_ASIDE;
             } else {
               resolvedLateral = (lateral >= 0 ? 1 : -1) * (sideReach + 2);
             }
             ped.x = v1.x + Math.cos(v1.angle) * resolvedForward - Math.sin(v1.angle) * resolvedLateral;
             ped.y = v1.y + Math.sin(v1.angle) * resolvedForward + Math.cos(v1.angle) * resolvedLateral;
             ped.panicCooldown = Math.max(ped.panicCooldown || 0, 0.25);
+            if (moving && !((ped.speechTimer || 0) > 0)) {
+              ped.speechText = 'Осторожно!';
+              ped.speechTimer = 1.5;
+            }
             continue;
           }
-          // Even a creeping vehicle must not phase through a person. Move the
-          // pedestrian just beyond the bumper before applying a gentle
-          // ragdoll impulse, then slow the vehicle sharply.
+          // A real hit. Move the pedestrian just beyond the bumper before
+          // applying a ragdoll impulse, then slow the vehicle sharply.
           const travelDirection = v1.speed >= 0 ? 1 : -1;
           const clearance = frontReach + 6;
           ped.x = v1.x + Math.cos(v1.angle) * clearance * travelDirection;
