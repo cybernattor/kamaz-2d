@@ -60,8 +60,41 @@ for (const structure of structures) {
   if (reached !== structure.kind) failures.push(`${name}: driving up the ramp from its end reached the covered stretch on level ${reached}`);
 }
 
+// 4. The low end of a ramp is fenced too: from the side, at any speed, a car
+// or a walker is neither lifted onto the structure nor thrown past the railing.
+for (const structure of structures) {
+  const half = structure.width / 2;
+  for (const lift of [0.05, 0.15, 0.25, 0.35]) {
+    for (const s of [structure.start + GRADE_RAMP * lift, structure.end - GRADE_RAMP * lift]) {
+      const at = sampleAt(structure, s);
+      for (const side of [1, -1]) {
+        const nx = -at.ty * side;
+        const ny = at.tx * side;
+        // Speed in px per step: walking pace up to a car at 120 km/h on a 60 Hz screen.
+        for (const speed of [2, 6, 20, 33]) {
+          const car: Car = { x: at.x + nx * (half + 140), y: at.y + ny * (half + 140), angle: Math.atan2(-ny, -nx), speed };
+          let jump = 0;
+          let lifted = false;
+          for (let i = 0; i < 40; i++) {
+            const from = { x: car.x, y: car.y };
+            const travel = Math.abs(car.speed);
+            step(car);
+            jump = Math.max(jump, Math.hypot(car.x - from.x, car.y - from.y) - travel);
+            lifted = lifted || (car.gradeLevel ?? 'ground') !== 'ground';
+          }
+          const lateral = (car.x - at.x) * nx + (car.y - at.y) * ny;
+          const where = `${structure.kind} ${structure.roadId} lift ${lift} side ${side} speed ${speed}`;
+          if (lifted) failures.push(`${where}: a car got onto the structure through its side`);
+          if (jump > 1) failures.push(`${where}: a car was thrown ${jump.toFixed(0)}px further than it drove`);
+          if (lateral < half) failures.push(`${where}: a car passed the railing to lateral ${lateral.toFixed(0)}`);
+        }
+      }
+    }
+  }
+}
+
 if (failures.length) {
   console.error(`BROKEN:\n  ${failures.join('\n  ')}`);
   process.exit(1);
 }
-console.log(`FIXED: ${structures.length} structures: ramp sides and abutments are walls from the ground, ramps still climb from their ends.`);
+console.log(`FIXED: ${structures.length} structures: ramp sides (low ends too) and abutments are walls from the ground, ramps still climb from their ends.`);

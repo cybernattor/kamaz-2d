@@ -13,8 +13,8 @@ import type { RoadPoint, RoadSegment } from './cityMap';
  *
  * Levels are tracked per entity rather than derived from position alone,
  * because over the covered stretch the same spot is both on the deck and
- * under it. You only get onto a structure along its ramps: a car that enters
- * a ramp from off the structure goes up (or down); over the covered stretch
+ * under it. You only get onto a structure through the open end of a ramp: a car
+ * that enters it from there goes up (or down); over the covered stretch
  * it keeps whatever level it arrived with; off the structure it is on the
  * ground again.
  */
@@ -31,12 +31,12 @@ const COVERED_REACH = 174;
 export const GRADE_RAIL_OFFSET = 10;
 const SAMPLE_STEP = 16;
 /**
- * Up to this lift the outer end of a ramp is still low enough to roll onto
- * from the side. Past it the ramp is a wall to anything on the ground: you
- * neither hop onto the deck through its railing nor drive out from under the
- * bridge up its road.
+ * Only this low, first part of a ramp can be where something gets onto the
+ * structure, and only coming from its end: the sides are walls all the way.
  */
 export const GRADE_RAMP_ENTRY_LIFT = 0.3;
+/** How far beside a structure an entity is remembered as being alongside it. */
+const SIDE_WATCH = 80;
 
 export interface GradeSample {
   x: number;
@@ -75,6 +75,8 @@ export interface GradeEntity {
   y: number;
   gradeLevel?: GradeLevel;
   gradeZone?: GradeZone;
+  /** Last seen off a structure but alongside it: reaching it now means through its side. */
+  gradeBeside?: boolean;
 }
 
 /** Points every `step` px along a polyline, keeping its corner vertices. */
@@ -223,13 +225,17 @@ export const updateGradeLevel = (structures: GradeStructure[], entity: GradeEnti
 
   let level: GradeLevel = previousLevel;
   if (zone === 'none') level = 'ground';
-  // Onto a ramp only over its low outer end, never through its side.
-  else if (zone === 'ramp' && previousZone === 'none' && location!.lift <= GRADE_RAMP_ENTRY_LIFT) level = location!.structure.kind;
+  // Onto a ramp only through its low open end, between the railings. Taking
+  // a car that came through the side made the railing throw it onto the deck.
+  else if (zone === 'ramp' && previousZone === 'none' && location!.lift <= GRADE_RAMP_ENTRY_LIFT
+    && !entity.gradeBeside
+    && Math.abs(location!.lateral) <= location!.structure.width / 2 + GRADE_RAIL_OFFSET) level = location!.structure.kind;
   // A ground-level car at the side of a ramp is not on it either.
   if (level !== 'ground' && location && location.structure.kind !== level) level = 'ground';
 
   entity.gradeLevel = level;
   entity.gradeZone = zone;
+  entity.gradeBeside = !location && locateOnGradeStructure(structures, entity.x, entity.y, SIDE_WATCH) !== null;
   return location;
 };
 
@@ -280,7 +286,7 @@ export interface RailContact {
  */
 export const constrainVehicleToGradeStructure = (
   location: GradeLocation | null,
-  vehicle: GradeEntity & { angle: number; speed: number },
+  vehicle: GradeEntity & { angle: number; speed: number; slideAngle?: number },
   halfWidth: number,
   halfLength: number
 ): RailContact | null => {
@@ -293,6 +299,8 @@ export const constrainVehicleToGradeStructure = (
   const limit = location.structure.width / 2 + GRADE_RAIL_OFFSET - 3 - across;
   const excess = Math.abs(location.lateral) - limit;
   if (excess <= 0) return null;
+  // A railing catches a sliding car, as a building wall does.
+  if (vehicle.slideAngle) vehicle.slideAngle = 0;
 
   const side = location.lateral >= 0 ? 1 : -1;
   vehicle.x -= normal.x * side * excess;
@@ -333,6 +341,7 @@ export interface GroundBody {
   gradeLevel?: GradeLevel;
   angle?: number;
   speed?: number;
+  slideAngle?: number;
 }
 
 /**
@@ -363,10 +372,9 @@ export const constrainGroundToGradeStructures = (
   const sideways = wallHalf + across - Math.abs(lateral);
   if (sideways <= 0) return null;
 
-  const low = GRADE_RAMP_ENTRY_LIFT * GRADE_RAMP;
   const ramps = [
-    { from: structure.start + low, to: structure.start + GRADE_RAMP },
-    { from: structure.end - GRADE_RAMP, to: structure.end - low },
+    { from: structure.start, to: structure.start + GRADE_RAMP },
+    { from: structure.end - GRADE_RAMP, to: structure.end },
   ];
   let best: { dx: number; dy: number; depth: number } | null = null;
   for (const ramp of ramps) {
@@ -385,6 +393,7 @@ export const constrainGroundToGradeStructures = (
 
   body.x += best.dx * best.depth;
   body.y += best.dy * best.depth;
+  if (body.slideAngle) body.slideAngle = 0;
   if (!forward || body.speed === undefined) return null;
   const vx = forward.x * body.speed;
   const vy = forward.y * body.speed;

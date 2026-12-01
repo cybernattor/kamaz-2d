@@ -1,6 +1,7 @@
-// Buildings must not zero the speed or glue anything to the wall: a glancing
-// car slides along it, a head-on one still stops short and can back away, and
-// a walker moving diagonally keeps going along the wall.
+// Buildings behave like walls: a car running along one scrapes past without
+// catching, a car driving into one at an angle crashes into it instead of being
+// turned away, a creeping one rests against it, and a walker moving diagonally
+// keeps going along the wall.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,22 +39,69 @@ const drive = (physics: PhysicsEngine, vehicle: VehicleInstance, inputs: Partial
 
 const degrees = (value: number) => value * Math.PI / 180;
 
-for (const angle of [15, 35, 55]) {
+// Shallow contact scrapes along: no catching, no stop.
+for (const angle of [5, 10, 15]) {
   const physics = new PhysicsEngine();
   const vehicle = car(degrees(-angle), 6);
   const { deepest, slowest } = drive(physics, vehicle, { throttle: true }, 2);
   check(slowest > 2.5, `${angle}deg with throttle: speed dropped to ${slowest.toFixed(2)}`);
   check(vehicle.x - 1500 > 400, `${angle}deg: car did not travel along the wall (${(vehicle.x - 1500).toFixed(0)})`);
   check(deepest > 2100, `${angle}deg: car centre went into the wall (y=${deepest.toFixed(0)})`);
-  if (angle === 15) check(vehicle.health === 100, `a 15deg graze must not damage the car (health ${vehicle.health})`);
+  check(vehicle.health === 100, `a ${angle}deg graze must not damage the car (health ${vehicle.health})`);
+}
+
+// Resting along the row of houses, a touch must not hold the car: it drives off
+// across the seams between them, whether the wheel is straight, away or slightly in.
+for (const angle of [0, 1, 4]) {
+  for (const steerAxis of [1, 0, -0.15]) {
+    for (const x of [1500, 1537, 1575, 1612]) {
+      const physics = new PhysicsEngine();
+      const vehicle = car(degrees(-angle), 0);
+      vehicle.x = x;
+      vehicle.y = 2100 + 12;
+      let caught = false;
+      for (let i = 0; i < 90; i += 1) {
+        physics.updatePlayerVehicle(vehicle, { ...idle, throttle: true, steerAxis }, DELTA);
+        const before = vehicle.speed;
+        physics.resolveAllCollisions([vehicle], [], [], wall, undefined, DELTA);
+        caught = caught || (before > 0.3 && vehicle.speed < before * 0.5);
+      }
+      const where = `along the wall at ${angle}deg, steer ${steerAxis}, x=${x}`;
+      check(!caught && vehicle.speed > 3, `${where}: the car caught on the wall (speed ${vehicle.speed.toFixed(1)})`);
+      check(vehicle.health === 100, `${where}: touching must not damage the car`);
+    }
+  }
+}
+
+// At speed and at an angle the car runs into the wall: damaged, stopped short,
+// still pointing where it was.
+for (const angle of [30, 45, 60]) {
+  const physics = new PhysicsEngine();
+  const vehicle = car(degrees(-angle), 10);
+  const { deepest } = drive(physics, vehicle, { throttle: true }, 2);
+  const turned = Math.abs(vehicle.angle - degrees(-angle)) * 180 / Math.PI;
+  check(turned < 1, `${angle}deg at speed: the wall turned the car by ${turned.toFixed(0)}deg`);
+  check(vehicle.x - 1500 < 150, `${angle}deg at speed: car ran on along the wall (${(vehicle.x - 1500).toFixed(0)})`);
+  check(deepest > 2100, `${angle}deg at speed: car centre went into the wall`);
+  check(vehicle.health < 100, `${angle}deg at speed must damage the car`);
 }
 
 {
   // Backing along the wall slides too.
   const physics = new PhysicsEngine();
-  const vehicle = car(degrees(180 + 30), -3);
+  const vehicle = car(degrees(180 + 12), -3);
   drive(physics, vehicle, { reverse: true }, 2);
-  check(vehicle.x - 1500 > 150, `reversing at 30deg: car stuck (${(vehicle.x - 1500).toFixed(0)})`);
+  check(vehicle.x - 1500 > 150, `reversing at 12deg: car stuck (${(vehicle.x - 1500).toFixed(0)})`);
+}
+
+{
+  // Traffic keeps steering itself along a wall instead of stopping in it.
+  const physics = new PhysicsEngine();
+  const npc = { ...car(degrees(-35), 6), id: 'npc', isPlayer: false };
+  physics.resolveAllCollisions([npc], [], [], wall, undefined, DELTA);
+  npc.y = 2115;
+  physics.resolveAllCollisions([npc], [], [], wall, undefined, DELTA);
+  check(npc.speed > 3 && npc.angle > degrees(-35), 'an NPC must still be eased along the wall');
 }
 
 {
@@ -65,6 +113,27 @@ for (const angle of [15, 35, 55]) {
   const pinned = vehicle.y;
   drive(physics, vehicle, { reverse: true }, 2);
   check(vehicle.y - pinned > 50, `head-on: car could not back away (moved ${(vehicle.y - pinned).toFixed(0)})`);
+}
+
+// Creeping a corner into a wall from a standstill, throttle held: the car stays
+// put and keeps its heading, and still backs away.
+for (const angle of [25, 35, 55, 75]) {
+  const physics = new PhysicsEngine();
+  const vehicle = car(degrees(-angle), 0);
+  vehicle.y = 2145;
+  drive(physics, vehicle, { throttle: true }, 1);
+  const rest = { x: vehicle.x, y: vehicle.y };
+  const { deepest } = drive(physics, vehicle, { throttle: true }, 2);
+  const turned = Math.abs(vehicle.angle - degrees(-angle)) * 180 / Math.PI;
+  check(turned < 1, `creeping at ${angle}deg: the wall turned the car by ${turned.toFixed(0)}deg`);
+  const crept = Math.hypot(vehicle.x - rest.x, vehicle.y - rest.y);
+  check(crept < 12, `creeping at ${angle}deg: car did not rest against the wall (moved ${crept.toFixed(0)})`);
+  check(rest.y < 2140, `creeping at ${angle}deg: car was held away from the wall (y=${rest.y.toFixed(0)})`);
+  check(deepest > 2100, `creeping at ${angle}deg: car centre went into the wall`);
+  check(vehicle.health === 100, `creeping at ${angle}deg must not damage the car`);
+  const pinned = vehicle.y;
+  drive(physics, vehicle, { reverse: true }, 2);
+  check(vehicle.y - pinned > 20, `creeping at ${angle}deg: car could not back away (moved ${(vehicle.y - pinned).toFixed(0)})`);
 }
 
 {
@@ -87,4 +156,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`physics-building-slide: FAIL - ${failure}`);
   process.exit(1);
 }
-console.log('physics-building-slide: OK - cars and walkers slide along buildings instead of sticking');
+console.log('physics-building-slide: OK - grazes slide, angled hits crash, creeping cars rest, walkers slide');
