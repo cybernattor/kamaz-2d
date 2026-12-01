@@ -36,6 +36,8 @@ import { CHIP_BTN, CHIP_IDLE, PANEL, TOOL_BTN, TOOL_GROUP, TOOL_KEY, TOOL_LABEL 
 interface HUDProps {
   /** Career: money and reputation matter. Sandbox: repairs are free, no wallet. */
   economy?: boolean;
+  /** Whether the mode has a shared room: without one there is no online status to show. */
+  multiplayer: boolean;
   streetName: string;
   fps: number;
   showFps: boolean;
@@ -87,6 +89,12 @@ const QUICK_BTN =
 /** Touch buttons float straight over the game, so they carry the panel surface. */
 const TOUCH_IDLE = 'border-white/10 bg-slate-950/85 text-slate-200';
 const TOUCH_MENU_BTN = `${TOOL_BTN} min-h-11 bg-white/5`;
+
+/**
+ * The camera keeps the player in the middle of the screen. On a landscape phone
+ * the mission card reaches that height, so it has to end left of the vehicle.
+ */
+const TOUCH_MISSION_WIDTH = 'max-w-sm landscape:max-w-[min(15rem,34vw)]';
 
 const SIGNAL_ON = 'border-amber-400 bg-amber-400 text-slate-950 animate-pulse';
 
@@ -157,6 +165,7 @@ export const HUD: React.FC<HUDProps> = ({
   onOpenMap,
   onOpenPauseMenu,
   economy = true,
+  multiplayer,
   onOpenGarage,
   onOpenMissions,
   onOpenMultiplayer,
@@ -194,6 +203,14 @@ export const HUD: React.FC<HUDProps> = ({
     const py = inVehicle && playerVehicle ? playerVehicle.y : playerChar.y;
     distToTarget = Math.round(Math.hypot(targetPoi.x - px, targetPoi.y - py));
   }
+
+  const secondsLeft = activeMission?.currentSeconds;
+  const missionTimer = secondsLeft !== undefined && (
+    <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-amber-300">
+      <Clock className="h-3 w-3" aria-hidden="true" />
+      {Math.floor(secondsLeft / 60)}:{String(Math.floor(secondsLeft % 60)).padStart(2, '0')}
+    </span>
+  );
 
   // Controls legend starts collapsed to a one-line strip — the full key
   // reference is a click away instead of permanently eating a fifth of the
@@ -260,7 +277,7 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-open-multiplayer"
                 onClick={() => { setShowMenu(false); onOpenMultiplayer(); }}
-                className={`${TOP_BTN} ${TOUCH_IDLE} relative`}
+                className={`${TOP_BTN} ${TOUCH_IDLE} relative ${multiplayer ? '' : 'opacity-50'}`}
                 aria-label="Открыть чат"
               >
                 <MessageSquare className="h-4 w-4" aria-hidden="true" />
@@ -325,8 +342,8 @@ export const HUD: React.FC<HUDProps> = ({
               <button
                 id="btn-open-multiplayer"
                 onClick={onOpenMultiplayer}
-                className={TOOL_BTN}
-                title={multiplayerStatus === 'connected' ? `Чат — онлайн (${onlineCount + 1}) [Enter]` : 'Открыть чат [Enter]'}
+                className={`${TOOL_BTN} ${multiplayer ? '' : 'opacity-50'}`}
+                title={!multiplayer ? 'Чат есть только в «Песочнице»' : multiplayerStatus === 'connected' ? `Чат — онлайн (${onlineCount + 1}) [Enter]` : 'Открыть чат [Enter]'}
                 aria-label="Открыть чат"
               >
                 <span className="relative">
@@ -558,25 +575,23 @@ export const HUD: React.FC<HUDProps> = ({
         <div className={`flex w-full ${isTouchDevice ? 'pr-[134px]' : ''}`}>
           <div
             id="active-mission-hud-card"
-            className={`pointer-events-auto w-full border-l-2 !border-l-cyan-400 px-3 py-2 sm:max-w-sm ${PANEL}`}
+            className={`pointer-events-auto w-full border-l-2 !border-l-cyan-400 px-3 py-2 ${isTouchDevice ? TOUCH_MISSION_WIDTH : 'sm:max-w-sm'} ${PANEL}`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-display text-[11px] font-semibold uppercase tracking-widest text-slate-400">Задание</span>
-              {activeMission.currentSeconds !== undefined && (
-                <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-amber-300">
-                  <Clock className="h-3 w-3" aria-hidden="true" />
-                  {Math.floor(activeMission.currentSeconds / 60)}:
-                  {String(Math.floor(activeMission.currentSeconds % 60)).padStart(2, '0')}
-                </span>
-              )}
-            </div>
+            {/* Touch drops the caption row: every line of height pushes the card into the controls. */}
+            {!isTouchDevice && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-[11px] font-semibold uppercase tracking-widest text-slate-400">Задание</span>
+                {missionTimer}
+              </div>
+            )}
 
-            <h4 className="truncate text-sm font-bold text-white">{activeMission.titleRu}</h4>
+            <h4 className={`text-sm font-bold leading-tight text-white ${isTouchDevice ? 'line-clamp-2' : 'truncate'}`}>{activeMission.titleRu}</h4>
 
-            <div className="flex items-center justify-between pt-0.5 font-mono text-xs tabular-nums">
+            <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-xs tabular-nums">
               <span className="font-bold text-emerald-400">
                 +{activeMission.rewardMoney.toLocaleString()} ₽
               </span>
+              {isTouchDevice && missionTimer}
               {targetPoi && <span className="text-slate-300">{distToTarget} м</span>}
             </div>
           </div>
@@ -589,7 +604,7 @@ export const HUD: React.FC<HUDProps> = ({
         {chatSlot ?? <NetworkFeed events={feedEvents} />}
         {/* Touch layouts keep the bottom strip free for the wheel/pedals;
             they use the top-bar chat button instead. */}
-        {!isTouchDevice && (
+        {multiplayer && !isTouchDevice && (
           <OnlinePanel
             status={multiplayerStatus}
             roomId={roomId}

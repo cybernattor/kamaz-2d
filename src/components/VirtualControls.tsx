@@ -570,45 +570,6 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             className="pointer-events-none flex flex-col items-end gap-2"
             style={{ transform: `scale(${layout.scale * uiScale * narrowFit})`, transformOrigin: origin }}
           >
-            {settingsOpen && (
-              <div
-                id="vctrl-settings"
-                className={`pointer-events-auto w-56 space-y-2 p-2.5 text-xs text-slate-200 ${PANEL}`}
-              >
-                <button
-                  id="vctrl-lefty"
-                  onClick={() => updateLayout({ lefty: !layout.lefty })}
-                  className="flex min-h-11 w-full items-center justify-between rounded-lg bg-slate-800 px-3"
-                >
-                  <span>Режим левши</span>
-                  <span className={layout.lefty ? 'font-bold text-emerald-400' : 'text-slate-400'}>
-                    {layout.lefty ? 'вкл' : 'выкл'}
-                  </span>
-                </button>
-                <div className="flex items-center gap-1.5">
-                  <span className="shrink-0 pr-1 text-slate-400">Размер</span>
-                  {SCALES.map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => updateLayout({ scale: s })}
-                      className={`min-h-11 flex-1 rounded-lg font-mono ${
-                        layout.scale === s ? 'bg-cyan-600 font-bold text-white' : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {s === 0.85 ? 'S' : s === 1 ? 'M' : 'L'}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  id="vctrl-settings-done"
-                  onClick={() => onSettingsOpenChange(false)}
-                  className="min-h-11 w-full rounded-lg bg-cyan-700 font-bold text-white"
-                >
-                  Готово
-                </button>
-              </div>
-            )}
-
             {/* Utility row */}
             <div className={`flex items-center gap-2 ${side}`}>
               {(inVehicle || canEnterVehicle) && <button
@@ -725,6 +686,46 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           </div>
         )}
       </div>
+
+      {/* Outside the scaled pedal column: scaled with it, the panel left the top of a low screen. */}
+      {showPedals && settingsOpen && (
+        <div
+          id="vctrl-settings"
+          className={`pointer-events-auto absolute left-1/2 top-1/2 max-h-[calc(100%-1rem)] w-56 -translate-x-1/2 -translate-y-1/2 space-y-2 overflow-y-auto p-2.5 text-xs text-slate-200 ${PANEL}`}
+        >
+          <button
+            id="vctrl-lefty"
+            onClick={() => updateLayout({ lefty: !layout.lefty })}
+            className="flex min-h-11 w-full items-center justify-between rounded-lg bg-slate-800 px-3"
+          >
+            <span>Режим левши</span>
+            <span className={layout.lefty ? 'font-bold text-emerald-400' : 'text-slate-400'}>
+              {layout.lefty ? 'вкл' : 'выкл'}
+            </span>
+          </button>
+          <div className="flex items-center gap-1.5">
+            <span className="shrink-0 pr-1 text-slate-400">Размер</span>
+            {SCALES.map((s) => (
+              <button
+                key={s}
+                onClick={() => updateLayout({ scale: s })}
+                className={`min-h-11 flex-1 rounded-lg font-mono ${
+                  layout.scale === s ? 'bg-cyan-600 font-bold text-white' : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {s === 0.85 ? 'S' : s === 1 ? 'M' : 'L'}
+              </button>
+            ))}
+          </div>
+          <button
+            id="vctrl-settings-done"
+            onClick={() => onSettingsOpenChange(false)}
+            className="min-h-11 w-full rounded-lg bg-cyan-700 font-bold text-white"
+          >
+            Готово
+          </button>
+        </div>
+      )}
 
       {showHint && (
         <div
