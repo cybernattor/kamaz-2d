@@ -1,3 +1,5 @@
+import { CAMERA_MAX_ZOOM, CAMERA_MIN_ZOOM } from './cameraZoom';
+
 export const USER_PREFERENCES_STORAGE_KEY = 'kamaz-city-simulator.preferences.v1';
 
 export interface UserPreferences {
@@ -36,7 +38,7 @@ export function loadUserPreferences(): UserPreferences {
       ? Math.min(1, Math.max(0, savedValue.volume))
       : DEFAULT_PREFERENCES.volume;
     const zoom = typeof savedValue.zoom === 'number' && Number.isFinite(savedValue.zoom)
-      ? Math.min(1.5, Math.max(0.6, savedValue.zoom))
+      ? Math.min(CAMERA_MAX_ZOOM, Math.max(CAMERA_MIN_ZOOM, savedValue.zoom))
       : DEFAULT_PREFERENCES.zoom;
     return {
       muted: typeof muted === 'boolean' ? muted : DEFAULT_PREFERENCES.muted,
