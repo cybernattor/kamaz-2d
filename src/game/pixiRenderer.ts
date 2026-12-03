@@ -892,8 +892,8 @@ export class PixiGameRenderer {
     const template = new Graphics();
     template.ellipse(0, 0, 9, 6).fill({ color: 0x000000, alpha: 0.4 });
     template.ellipse(0, 0, 8, 6).fill(0xf97316); // High-vis vest
-    template.rect(-6, -4, 12, 2).fill(0xfef08a); // Reflective stripes
-    template.rect(-6, 2, 12, 2).fill(0xfef08a);
+    template.roundRect(-6, -4, 12, 2, 1).fill(0xfef08a); // Reflective stripes
+    template.roundRect(-6, 2, 12, 2, 1).fill(0xfef08a);
     template.circle(3, 0, 5).fill(0xfed7ac); // Head
     template.arc(6, 0, 4, -Math.PI / 2, Math.PI / 2).fill(0x0284c7); // Cap visor
     this.playerCharacterTexture = this.generateSpriteTexture(template);
@@ -1362,14 +1362,17 @@ export class PixiGameRenderer {
     const template = new Graphics();
     const pants = colorNumber(pedestrian.pantsColor);
     const shirt = colorNumber(pedestrian.shirtColor);
-    template.ellipse(0, 1, 8, 6).fill({ color: 0x000000, alpha: 0.32 });
-    template.rect(-4, -6, 3, 5).fill(pants);
-    template.rect(1, 2, 3, 5).fill(pants);
-    template.roundRect(-4, -3, 8, 7, 2).fill(shirt).stroke({ color: 0x0f172a, width: 1 });
-    template.rect(-5, -1, 2, 4).fill(shirt);
-    template.rect(3, -1, 2, 4).fill(shirt);
-    template.circle(1, -6, 4).fill(colorNumber(pedestrian.skinColor)).stroke({ color: 0x0f172a, width: 1 });
-    if (pedestrian.isDriver) template.rect(-5, -10, 10, 2).fill(0xfacc15);
+    template.ellipse(0, 1, 8, 6.5).fill({ color: 0x000000, alpha: 0.3 });
+    template.roundRect(-4.2, -6, 3.2, 5.5, 1.6).fill(pants);
+    template.roundRect(1, 2, 3.2, 5.5, 1.6).fill(pants);
+    template.roundRect(-4.5, -3.5, 9, 8, 3.8).fill(shirt).stroke({ color: 0x0f172a, width: 1 });
+    template.roundRect(-5.6, -1.5, 2.6, 4.6, 1.3).fill(shirt);
+    template.roundRect(3, -1.5, 2.6, 4.6, 1.3).fill(shirt);
+    template.circle(-4.3, 3.2, 1.2).fill(colorNumber(pedestrian.skinColor));
+    template.circle(4.3, 3.2, 1.2).fill(colorNumber(pedestrian.skinColor));
+    template.circle(1, -6, 4.2).fill(colorNumber(pedestrian.skinColor)).stroke({ color: 0x0f172a, width: 1 });
+    template.ellipse(0.2, -6.4, 3.3, 2.6).fill({ color: 0x1f2937, alpha: 0.55 });
+    if (pedestrian.isDriver) template.roundRect(-5, -10, 10, 2.4, 1.2).fill(0xfacc15);
     const texture = this.generateSpriteTexture(template);
     template.destroy();
     this.pedestrianTextures.set(key, texture);
