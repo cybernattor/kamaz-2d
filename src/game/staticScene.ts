@@ -1220,7 +1220,7 @@ export class StaticSceneBaker {
       }
 
       // Yellow tactile sidewalk corner pads (matching screenshots!)
-      ctx.fillStyle = '#eab308';
+      ctx.fillStyle = '#a8892f';
       ctx.fillRect(inter.x - half - 22, inter.y - half - 22, 18, 18);
       ctx.fillRect(inter.x + half + 4, inter.y - half - 22, 18, 18);
       ctx.fillRect(inter.x - half - 22, inter.y + half + 4, 18, 18);
@@ -1338,10 +1338,14 @@ export class StaticSceneBaker {
 
       // Neon Accent Border (as seen in screenshots!)
       if (b.neonBorderColor) {
+        // Signage trim, not a light tube: at full strength the coloured
+        // borders were the loudest thing on screen.
+        ctx.globalAlpha = 0.55;
         ctx.strokeStyle = b.neonBorderColor;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2;
         this.roundedRect(ctx, left + 2, top + 2, b.width - 4, b.height - 4, wall);
         ctx.stroke();
+        ctx.globalAlpha = 1;
       }
 
       // Roof HVAC units
