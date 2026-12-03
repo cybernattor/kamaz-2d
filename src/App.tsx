@@ -28,6 +28,7 @@ import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { useConnectionHint } from './network/useConnectionHint';
+import { headingSteer } from './game/headingSteer';
 import { ChatOverlay } from './components/ChatOverlay';
 import { FullMapModal } from './components/FullMapModal';
 import { PauseMenu } from './components/PauseMenu';
@@ -170,6 +171,8 @@ export default function App() {
   // wheel isn't being touched (steering then falls back to the A/D keys).
   const steerAxisRef = useRef<number | null>(null);
   const moveAxisRef = useRef<{ x: number; y: number } | null>(null);
+  // Стик «куда ехать» (экранные оси); пока он выведен из мёртвой зоны, руль считается по нему.
+  const headingAxisRef = useRef<{ x: number; y: number } | null>(null);
   const [keyboardSteer, setKeyboardSteer] = useState(0);
 
   // UI Reactive States (for HUD & Modals)
@@ -414,6 +417,7 @@ export default function App() {
       keysRef.current = {};
       steerAxisRef.current = null;
       moveAxisRef.current = null;
+      headingAxisRef.current = null;
       setKeyboardSteer(0);
       playerVehicleRef.current.isHonking = false;
       sound.stopHorn();
@@ -776,7 +780,13 @@ export default function App() {
             steerLeft: Boolean(keys['KeyA'] || keys['ArrowLeft']),
             steerRight: Boolean(keys['KeyD'] || keys['ArrowRight']),
             handbrake: Boolean(keys['ShiftLeft'] || keys['ShiftRight']),
-            steerAxis: steerAxisRef.current,
+            steerAxis: headingAxisRef.current && (headingAxisRef.current.x !== 0 || headingAxisRef.current.y !== 0)
+              ? headingSteer(
+                Math.atan2(headingAxisRef.current.y, headingAxisRef.current.x),
+                v.angle,
+                pedals.reverse || v.speed < -0.6,
+              )
+              : steerAxisRef.current,
           },
           delta,
           cityMapRef.current.surfaceAt(v.x, v.y, v.gradeLevel)
@@ -1172,6 +1182,10 @@ export default function App() {
     moveAxisRef.current = value;
   };
 
+  const handleVirtualHeading = (value: { x: number; y: number } | null) => {
+    headingAxisRef.current = value;
+  };
+
   // Tabs on the fullscreen menus (Esc menu, map) switch between pages.
   // Locked tabs are disabled in the tab bar itself; the guard is a backstop.
   const openMenuTab = (tab: MenuTab) => {
@@ -1297,6 +1311,7 @@ export default function App() {
           onInput={handleVirtualInput}
           onSteerChange={handleVirtualSteer}
           onMoveChange={handleVirtualMove}
+          onHeadingChange={handleVirtualHeading}
           keyboardSteer={keyboardSteer}
           showPedals={isTouchDevice}
           inVehicle={inVehicle}
