@@ -636,7 +636,17 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             {inVehicle && <div className={`flex items-end gap-2 ${side}`}>
               <button
                 id="vbtn-reverse"
-                onClick={toggleReverse}
+                // Не onClick: пока палец на руле, браузер не создаёт click для второго
+                // касания, и задний ход не включался. Click оставлен для клавиатуры
+                // (detail === 0), у касания он дублировал бы pointerdown.
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  toggleReverse();
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0) toggleReverse();
+                }}
+                style={{ touchAction: 'none' }}
                 className={`pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl border font-mono text-xl font-bold text-white shadow-xl select-none ${
                   reverse ? 'border-amber-300 bg-amber-600 ring-2 ring-amber-300/60' : 'border-slate-500 bg-slate-800/60'
                 }`}
