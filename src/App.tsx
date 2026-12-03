@@ -27,6 +27,7 @@ import { GameMode, MODE_LABELS, MODE_RULES, START_REPUTATION, MAX_REPUTATION, de
 import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
+import { useConnectionHint } from './network/useConnectionHint';
 import { ChatOverlay } from './components/ChatOverlay';
 import { FullMapModal } from './components/FullMapModal';
 import { PauseMenu } from './components/PauseMenu';
@@ -212,6 +213,7 @@ export default function App() {
 
   // Multiplayer UI State
   const [mpStatus, setMpStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const connectionHint = useConnectionHint(mpStatus, gameStarted && MODE_RULES[gameMode].multiplayer);
   const [mpRoomId, setMpRoomId] = useState<string>(preferencesRef.current.roomId || 'default');
   const [playerName, setPlayerName] = useState<string>(() => preferencesRef.current.playerName || randomDriverName());
   const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
@@ -1269,6 +1271,7 @@ export default function App() {
         onToggleEnterExitVehicle={toggleEnterExitVehicle}
         canEnterVehicle={canEnterVehicle}
         multiplayerStatus={mpStatus}
+        connectionHint={connectionHint}
         onlineCount={remotePlayers.length}
         isTouchDevice={isTouchDevice}
         feedEvents={feedEvents}

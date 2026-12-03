@@ -65,12 +65,12 @@ class SoundEngine {
   private async loadAudioSamples() {
     if (!this.ctx) return;
     const samples = [
-      ['diesel-idle', '/audio/diesel-idle.ogg'],
-      ['diesel-air-horn', '/audio/diesel-air-horn.ogg'],
-      ['air-brake-release', '/audio/air-brake-release.ogg'],
-      ['tire-squeal', '/audio/tire-squeal.ogg'],
-      ['impact-thud', '/audio/impact-thud.ogg'],
-      ['impact-metal', '/audio/impact-metal.ogg'],
+      ['diesel-idle', `${import.meta.env.BASE_URL}audio/diesel-idle.ogg`],
+      ['diesel-air-horn', `${import.meta.env.BASE_URL}audio/diesel-air-horn.ogg`],
+      ['air-brake-release', `${import.meta.env.BASE_URL}audio/air-brake-release.ogg`],
+      ['tire-squeal', `${import.meta.env.BASE_URL}audio/tire-squeal.ogg`],
+      ['impact-thud', `${import.meta.env.BASE_URL}audio/impact-thud.ogg`],
+      ['impact-metal', `${import.meta.env.BASE_URL}audio/impact-metal.ogg`],
     ] as const;
 
     await Promise.all(samples.map(async ([name, url]) => {

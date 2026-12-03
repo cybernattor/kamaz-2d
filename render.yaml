@@ -58,5 +58,10 @@ projects:
               # (HMR, несобранные модули) вместо раздачи готового dist/.
               - key: NODE_ENV
                 value: production
+              # Фронтенд может жить на GitHub Pages (.github/workflows/pages.yml). Адрес
+              # страницы (только схема и хост, без пути) нужно разрешить для WebSocket и
+              # /api. Замените на свой логин GitHub, несколько адресов через запятую.
+              - key: ALLOWED_ORIGINS
+                value: https://cybernattor.github.io
               # PORT задавать не нужно: Render выставляет его сам (по умолчанию 10000),
               # а сервер слушает 0.0.0.0:$PORT (см. server.ts, listenOnAvailablePort).

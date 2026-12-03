@@ -1,3 +1,4 @@
+import { resolveRemoteApiUrl, resolveWsUrl } from './serverEndpoints';
 import { ChatMessage, RemotePlayer, VehicleCategory } from '../types';
 
 export interface MultiplayerCallbacks {
@@ -95,6 +96,7 @@ export class MultiplayerClient {
     this.intentionallyClosed = false;
     this.reconnectAttempts = 0;
     if (spawn) this.spawnRequest = { ...this.spawnRequest, ...spawn };
+    this.wakeRemoteServer();
     this.openSocket();
   }
 
@@ -109,6 +111,12 @@ export class MultiplayerClient {
     socket.onclose = null;
     socket.onerror = null;
     socket.close();
+  }
+
+  /** Бесплатный хост спит: лёгкий запрос будит его, пока сокет ещё не прошёл. */
+  private wakeRemoteServer() {
+    const url = resolveRemoteApiUrl(import.meta.env?.VITE_BACKEND_URL, '/api/health');
+    if (url) fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
   }
 
   private clearReconnectTimer() {
@@ -127,8 +135,7 @@ export class MultiplayerClient {
   private openSocket() {
     this.setStatus('connecting');
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host || 'localhost:3000'}/ws`;
+    const wsUrl = resolveWsUrl(import.meta.env?.VITE_BACKEND_URL, window.location);
 
     try {
       const socket = new WebSocket(wsUrl);

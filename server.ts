@@ -4,6 +4,7 @@ import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CityMap, WORLD_SIZE } from './src/game/cityMap';
 import { buildSpawnPads, DEPOT_START, isClearOfBuildings, SPAWN_GAP } from './src/game/spawn';
+import { isOriginAllowed, parseAllowedOrigins } from './src/network/originPolicy';
 
 /** Snapshot broadcast rate. Clients interpolate between snapshots, so this is
  *  deliberately lower than any client's frame rate. */
@@ -277,6 +278,17 @@ async function startServer() {
   const app = express();
   const server = http.createServer(app);
 
+  // Фронтенд может жить на другом сайте (GitHub Pages): ему нужен CORS на /api.
+  const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    next();
+  });
+
   // API endpoints
   app.get('/api/health', (req, res) => {
     res.json({
@@ -313,15 +325,8 @@ async function startServer() {
   };
   /** Browsers always send Origin on a WebSocket handshake; a page on another
    *  site must not be able to drive this server. Non-browser clients omit it. */
-  const isSameOrigin = (request: http.IncomingMessage) => {
-    const origin = request.headers.origin;
-    if (!origin) return true;
-    try {
-      return new URL(origin).host === request.headers.host;
-    } catch {
-      return false;
-    }
-  };
+  const isSameOrigin = (request: http.IncomingMessage) =>
+    isOriginAllowed(request.headers.origin, request.headers.host, allowedOrigins);
   server.on('upgrade', (request, socket, head) => {
     const requestPath = request.url?.split('?')[0];
     if (requestPath !== '/ws') return;
