@@ -42,6 +42,11 @@ const STICK_RADIUS = 48;
 const STICK_DEAD_ZONE = 0.06;
 const STICK_CURVE = 1.2;
 const WHEEL_SIZE = 96;
+/** Сенсорный стик руля: ход пальца до полного поворота больше, чем у десктопного колеса
+ * (48 px ≈ 7 мм давали рывки), а круг-основание вмещает ручку с запасом. */
+const JOY_RADIUS = 64;
+const JOY_BASE_SIZE = 136;
+const JOY_KNOB_SIZE = 54;
 const MOVE_DEAD_ZONE = 0.15;
 
 /** Radial dead zone for the on-foot stick; magnitude rescaled to 0..1. */
@@ -140,8 +145,9 @@ const SteeringStick: React.FC<{
   lefty: boolean;
   uiScale: number;
 }> = ({ onChange, mode, onMove, keyboardSteer, floating, lefty, uiScale }) => {
-  const size = WHEEL_SIZE * uiScale;
-  const radius = STICK_RADIUS * uiScale;
+  const joystick = floating && mode === 'steer';
+  const size = (joystick ? JOY_BASE_SIZE : WHEEL_SIZE) * uiScale;
+  const radius = (joystick ? JOY_RADIUS : STICK_RADIUS) * uiScale;
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
   const originClientX = useRef(0);
@@ -153,6 +159,8 @@ const SteeringStick: React.FC<{
   const [moveVec, setMoveVec] = useState<{ x: number; y: number } | null>(null);
   const [pointerSteer, setPointerSteer] = useState<number | null>(null);
   const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
+  /** Куда палец сдвинул ручку (в долях радиуса, длина ≤ 1); только для картинки. */
+  const [knob, setKnob] = useState<{ x: number; y: number } | null>(null);
 
   const updateFromClient = useCallback(
     (clientX: number, clientY: number) => {
@@ -181,6 +189,12 @@ const SteeringStick: React.FC<{
         dx -= overshoot;
       }
       const value = shapeSteer(dx / radius);
+      // Ручка следует за пальцем и по вертикали, но руль берёт только горизонталь.
+      const kx = dx / radius;
+      const ky = (clientY - originClientY.current) / radius;
+      const kLen = Math.hypot(kx, ky);
+      const kScale = kLen > 1 ? 1 / kLen : 1;
+      setKnob({ x: kx * kScale, y: ky * kScale });
       setPointerSteer(value);
       onChangeRef.current(value);
     },
@@ -191,6 +205,7 @@ const SteeringStick: React.FC<{
     if (activePointerId.current === null) return;
     activePointerId.current = null;
     setPointerSteer(null);
+    setKnob(null);
     setMoveVec(null);
     setOrigin(null);
     if (mode === 'move') onMoveRef.current(null);
@@ -261,6 +276,30 @@ const SteeringStick: React.FC<{
           width: size * 0.42,
           height: size * 0.42,
           transform: `translate(calc(-50% + ${(moveVec?.x ?? 0) * (size / 2 - 8)}px), calc(-50% + ${(moveVec?.y ?? 0) * (size / 2 - 8)}px))`,
+        }}
+      />
+    </div>
+  ) : joystick ? (
+    <div
+      id="vwheel-base"
+      className={`pointer-events-none absolute rounded-full border bg-slate-950/55 shadow-[0_8px_20px_rgba(2,6,23,0.45)] transition-colors ${
+        active ? 'border-cyan-400/80' : 'border-slate-600/70'
+      }`}
+      style={{ width: size, height: size, ...wheelPosition }}
+    >
+      <div className="absolute inset-[6px] rounded-full border border-dashed border-slate-600/50" />
+      {/* Метки: влево и вправо — единственные направления, которые читает руль */}
+      <div className="absolute left-3 top-1/2 h-px w-3 -translate-y-1/2 bg-slate-400/60" />
+      <div className="absolute right-3 top-1/2 h-px w-3 -translate-y-1/2 bg-slate-400/60" />
+      <div
+        id="vjoy-knob"
+        className={`absolute left-1/2 top-1/2 rounded-full border ${
+          active ? 'border-cyan-200 bg-cyan-500/70' : 'border-slate-400 bg-slate-600/60'
+        }`}
+        style={{
+          width: JOY_KNOB_SIZE * uiScale,
+          height: JOY_KNOB_SIZE * uiScale,
+          transform: `translate(calc(-50% + ${(knob?.x ?? displayedSteer) * (size / 2 - (JOY_KNOB_SIZE * uiScale) / 2 - 4)}px), calc(-50% + ${(knob?.y ?? 0) * (size / 2 - (JOY_KNOB_SIZE * uiScale) / 2 - 4)}px))`,
         }}
       />
     </div>
@@ -636,7 +675,17 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             {inVehicle && <div className={`flex items-end gap-2 ${side}`}>
               <button
                 id="vbtn-reverse"
-                onClick={toggleReverse}
+                // Не onClick: пока палец на руле, браузер не создаёт click для второго
+                // касания, и задний ход не включался. Click оставлен для клавиатуры
+                // (detail === 0), у касания он дублировал бы pointerdown.
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  toggleReverse();
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0) toggleReverse();
+                }}
+                style={{ touchAction: 'none' }}
                 className={`pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl border font-mono text-xl font-bold text-white shadow-xl select-none ${
                   reverse ? 'border-amber-300 bg-amber-600 ring-2 ring-amber-300/60' : 'border-slate-500 bg-slate-800/60'
                 }`}
