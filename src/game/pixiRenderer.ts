@@ -19,6 +19,10 @@ import {
 } from '../types';
 import { StaticSceneBaker } from './staticScene';
 import {
+  TILE_PAD, TILE_SIZE, chooseTileScale, tileBudget, tileKey, tilesToEvict, visibleTiles,
+} from './staticTiles';
+import type { WorldRect } from './staticTiles';
+import {
   atBridgeRampFoot, coveringStructure, GradeEntity, GradeStructure, isAboveCovering, locateOnGradeStructure, updateGradeLevel,
 } from './gradeSeparation';
 
@@ -170,6 +174,11 @@ export class PixiGameRenderer {
   private staticBaker: StaticSceneBaker | null = null;
   private staticTexture: Texture | null = null;
   private staticSprite: Sprite | null = null;
+  /** Sharp tiles over the base snapshot (see staticTiles.ts). */
+  private readonly tileLayer = new Container();
+  private readonly tiles = new Map<string, { sprite: Sprite; texture: Texture; scale: number }>();
+  private tileScale: number | null = null;
+  private tileJob: { key: string; tx: number; ty: number; scale: number; steps: ReturnType<StaticSceneBaker['bakeTile']> } | null = null;
   private currentMap: CityMap | null = null;
   private initialized = false;
   private destroyed = false;
@@ -193,7 +202,7 @@ export class PixiGameRenderer {
   private async initialize() {
     this.pixelRatio = Math.min(
       window.devicePixelRatio || 1,
-      window.innerWidth < 768 ? 1 : 1.5
+      window.innerWidth < 768 ? 1.5 : 2
     );
     // Sprite templates are rasterised above screen density so they stay sharp
     // when the camera zooms in; they are small, so the memory cost is tiny.
@@ -397,6 +406,13 @@ export class PixiGameRenderer {
       bottom: viewY + height / (2 * this.zoom) + 160,
     };
 
+    this.updateTiles({
+      left: viewX - width / (2 * this.zoom),
+      top: viewY - height / (2 * this.zoom),
+      right: viewX + width / (2 * this.zoom),
+      bottom: viewY + height / (2 * this.zoom),
+    });
+
     this.renderSkidMarks(skidMarks, bounds);
     this.renderProps(destructibles, bounds);
     this.renderTrafficLights(cityMap.trafficLights, bounds);
@@ -492,6 +508,7 @@ export class PixiGameRenderer {
 
   private rebuildStaticScene(cityMap: CityMap) {
     this.currentMap = cityMap;
+    this.clearTiles();
     if (!this.staticBaker) {
       this.staticBaker = new StaticSceneBaker();
       this.staticBaker.bakeBridges = false;
@@ -520,9 +537,91 @@ export class PixiGameRenderer {
       // The snapshot is in scaled pixels; map it back onto world coordinates.
       this.staticSprite.scale.set(WORLD_SIZE / snapshot.width, WORLD_SIZE / snapshot.height);
       this.staticLayer.addChild(this.staticSprite);
+      this.staticLayer.addChild(this.tileLayer);
       this.rebuildGradeOverlays(cityMap);
     } catch (error) {
       console.error('Pixi static scene upload failed; continuing with dynamic GPU layers.', error);
+    }
+  }
+
+  private clearTiles() {
+    for (const tile of this.tiles.values()) {
+      this.tileLayer.removeChild(tile.sprite);
+      tile.sprite.destroy();
+      tile.texture.destroy(true);
+    }
+    this.tiles.clear();
+    this.tileJob = null;
+    this.tileScale = null;
+  }
+
+  /**
+   * Keeps sharp tiles under the camera. One tile at a time is baked in slices,
+   * a few milliseconds per frame, so the game never stalls; until a tile is
+   * ready the base snapshot shows through.
+   */
+  private updateTiles(view: WorldRect) {
+    const baker = this.staticBaker;
+    const map = this.currentMap;
+    if (!baker || !map || !this.staticSprite) return;
+
+    const phone = window.innerWidth < 768;
+    // Tile memory: phones are tighter, and their base snapshot is smaller already.
+    const budget = (phone ? 56 : 96) * 1024 * 1024;
+    const scale = chooseTileScale(this.pixelRatio, this.zoom, baker.getScale(), phone ? 2.5 : 3);
+    if (scale === null) {
+      if (this.tiles.size) this.clearTiles();
+      return;
+    }
+    this.tileScale = scale;
+    this.canvas.dataset.tiles = `${this.tiles.size}@${scale}`;
+
+    const wanted = visibleTiles(view, 200, WORLD_SIZE);
+    const keep = new Set(wanted.map((tile) => tileKey(tile.tx, tile.ty)));
+    if (this.tileJob && (!keep.has(this.tileJob.key) || this.tileJob.scale !== scale)) this.tileJob = null;
+
+    // Memory: drop the oldest tiles that are not on screen.
+    const limit = Math.max(wanted.length, tileBudget(budget, scale));
+    for (const key of tilesToEvict([...this.tiles.keys()], keep, limit)) {
+      const tile = this.tiles.get(key);
+      if (!tile) continue;
+      this.tileLayer.removeChild(tile.sprite);
+      tile.sprite.destroy();
+      tile.texture.destroy(true);
+      this.tiles.delete(key);
+    }
+
+    const deadline = performance.now() + 5;
+    while (performance.now() < deadline) {
+      if (!this.tileJob) {
+        const next = wanted.find((tile) => this.tiles.get(tileKey(tile.tx, tile.ty))?.scale !== scale);
+        if (!next) return;
+        this.tileJob = {
+          key: tileKey(next.tx, next.ty), tx: next.tx, ty: next.ty, scale,
+          steps: baker.bakeTile(map, next.tx, next.ty, scale, TILE_SIZE, TILE_PAD),
+        };
+      }
+      const step = this.tileJob.steps.next();
+      if (!step.done) continue;
+      const job = this.tileJob;
+      this.tileJob = null;
+      const baked = step.value;
+      if (!baked) return;
+      const old = this.tiles.get(job.key);
+      if (old) {
+        this.tileLayer.removeChild(old.sprite);
+        old.sprite.destroy();
+        old.texture.destroy(true);
+        this.tiles.delete(job.key);
+      }
+      const texture = Texture.from(baked.canvas);
+      const sprite = new Sprite(texture);
+      sprite.position.set(baked.originX, baked.originY);
+      sprite.scale.set(1 / job.scale);
+      this.tileLayer.addChild(sprite);
+      // Re-inserted last: Map order doubles as "oldest first" for eviction.
+      this.tiles.set(job.key, { sprite, texture, scale: job.scale });
+      return; // one upload per frame
     }
   }
 
@@ -1320,6 +1419,7 @@ export class PixiGameRenderer {
   public destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearTiles();
     this.staticTexture?.destroy(true);
     this.gradeOverlayTextures.forEach((texture) => texture.destroy(true));
     this.gradeOverlayTextures = [];
