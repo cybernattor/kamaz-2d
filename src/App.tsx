@@ -29,6 +29,8 @@ import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { useConnectionHint } from './network/useConnectionHint';
 import { headingSteer } from './game/headingSteer';
+import { lockLandscape, needsLandscape } from './game/orientation';
+import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { ChatOverlay } from './components/ChatOverlay';
 import { FullMapModal } from './components/FullMapModal';
 import { PauseMenu } from './components/PauseMenu';
@@ -94,6 +96,27 @@ function useIsTouchDevice() {
   return isTouch;
 }
 
+/** Портрет это или нет: пересчитывается при повороте и смене размера окна. */
+function useAskToRotate(isTouch: boolean) {
+  const read = () => typeof window !== 'undefined'
+    && needsLandscape({ touch: isTouch, width: window.innerWidth, height: window.innerHeight });
+  const [ask, setAsk] = useState(read);
+
+  useEffect(() => {
+    const update = () => setAsk(read());
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTouch]);
+
+  return ask;
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const preferencesRef = useLazyRef<UserPreferences>(loadUserPreferences);
@@ -147,6 +170,7 @@ export default function App() {
 
   const [inVehicle, setInVehicle] = useState<boolean>(true);
   const isTouchDevice = useIsTouchDevice();
+  const askToRotate = useAskToRotate(isTouchDevice);
   const inVehicleStateRef = useRef<boolean>(true);
 
   // Start screen: the game keeps simulating behind it (nice moving-city
@@ -1243,9 +1267,13 @@ export default function App() {
             sound.init();
             gameModeRef.current = gameMode;
             setGameStarted(true);
+            // Телефону сразу пробуем закрепить горизонталь (жест «Играть» это разрешает).
+            if (isTouchDevice) void lockLandscape(document, screen);
           }}
         />
       )}
+
+      {isTouchDevice && askToRotate && gameStarted && <RotateDeviceOverlay />}
 
       {/* Primary Game HUD (Exact match to screenshots) */}
       <HUD

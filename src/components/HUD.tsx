@@ -85,10 +85,10 @@ interface HUDProps {
 }
 
 const TOP_BTN =
-  'flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-semibold leading-none cursor-pointer select-none';
+  'flex h-11 w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-semibold leading-none cursor-pointer select-none';
 
 const QUICK_BTN =
-  'flex h-12 w-12 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-semibold leading-none shadow-lg cursor-pointer select-none';
+  'flex h-11 w-11 flex-col items-center justify-center gap-0.5 rounded-lg border text-[10px] font-semibold leading-none shadow-lg cursor-pointer select-none';
 
 /** Touch buttons float straight over the game, so they carry the panel surface. */
 const TOUCH_IDLE = 'border-white/10 bg-slate-950/85 text-slate-200';
@@ -261,8 +261,8 @@ export const HUD: React.FC<HUDProps> = ({
       <div id="hud-top-bar" className="relative w-full">
         {isTouchDevice ? (
           <div className="flex flex-wrap items-center gap-1.5 pr-[134px]">
-            {/* Скорость и быстрые кнопки стоят в одном ряду с навигацией и уходят вниз
-                только когда места справа не хватает (узкий телефон). */}
+            {/* Скорость и быстрые кнопки стоят в одном ряду с навигацией (от ~835 px). Уже
+                они уходят вниз вместе, одной второй строкой, а не рассыпаются по двум. */}
             <div className={`pointer-events-auto flex w-fit items-center ${PANEL}`}>
                           <div className="flex items-center gap-1 px-1 py-1 shrink-0">
                 <button
@@ -309,7 +309,7 @@ export const HUD: React.FC<HUDProps> = ({
                 </button>
               </div>
             </div>
-            <div id="hud-touch-readout" className="contents">
+            <div id="hud-touch-readout" className="flex flex-wrap items-center gap-1.5">
               <div className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap px-2.5 py-1 font-mono tabular-nums ${PANEL}`}>
                 <span className="text-base font-bold text-white">{speedKmH}</span>
                 <span className="text-[10px] text-slate-500">км/ч</span>
