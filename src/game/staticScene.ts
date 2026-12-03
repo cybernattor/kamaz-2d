@@ -45,6 +45,10 @@ export class StaticSceneBaker {
   private mouths = new Map<string, Point[][]>();
   /** Driveways drawn on to their POI yard (see findDrivewayExtensions). */
   private drivewayPoints = new WeakMap<RoadSegment, Point[]>();
+  /** The map `mouths` and `drivewayPoints` were computed for (they cost ~15 ms, tiles reuse them). */
+  private geometryMap: CityMap | null = null;
+  /** While a tile is baked: only shapes touching this world rectangle are drawn. */
+  private cull: { left: number; top: number; right: number; bottom: number } | null = null;
   /** Tunnel roofs cut from the scene before the interiors were painted into it. */
   private tunnelRoofs: GradeOverlay[] | null = null;
 
@@ -110,8 +114,67 @@ export class StaticSceneBaker {
     this.sceneOverview = overview;
   }
 
-  /** The whole world is baked, so every shape is "visible". */
+  /**
+   * One sharp tile of the world: `size` world units square (plus `pad` on every
+   * side) drawn at `scale` pixels per unit, with the same layers as the base scene.
+   * A generator: each `yield` hands the frame back to the browser. The cull
+   * rectangle is set only while a stage runs, never across a yield, so the
+   * base scene can be baked between two stages.
+   */
+  public *bakeTile(cityMap: CityMap, tx: number, ty: number, scale: number, size: number, pad: number):
+    Generator<void, { canvas: HTMLCanvasElement; originX: number; originY: number } | null, void> {
+    const originX = tx * size - pad;
+    const originY = ty * size - pad;
+    const span = size + pad * 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(span * scale);
+    canvas.height = Math.ceil(span * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(scale, 0, 0, scale, -originX * scale, -originY * scale);
+    const margin = 150;
+    const stage = (draw: () => void) => {
+      this.cull = { left: originX - margin, top: originY - margin, right: originX + span + margin, bottom: originY + span + margin };
+      try {
+        draw();
+      } finally {
+        this.cull = null;
+      }
+    };
+    stage(() => this.prepareGeometry(cityMap));
+    yield;
+    stage(() => {
+      this.renderGround(ctx);
+      this.renderDistricts(ctx, cityMap.districts);
+      this.renderMapDecorations(ctx, cityMap.decorations);
+      this.renderScenicRoutes(ctx, cityMap.scenicRoutes);
+    });
+    yield;
+    stage(() => this.renderRoads(ctx, cityMap, false));
+    yield;
+    stage(() => {
+      this.renderIntersections(ctx, cityMap, false);
+      if (this.bakeBridges) this.renderBridges(ctx, cityMap, false);
+      this.renderPOIs(ctx, cityMap.pois, null);
+    });
+    yield;
+    stage(() => {
+      this.renderBuildings(ctx, cityMap.buildings);
+      if (!this.bakeBridges) this.renderTunnelInteriors(ctx, cityMap, false);
+    });
+    return { canvas, originX, originY };
+  }
+
+  /**
+   * Whole-world bake: every shape is "visible". While a tile is baked, only
+   * shapes touching the tile (with a margin for strokes and shadows).
+   */
   private isVisible(x: number, y: number, width: number, height: number) {
+    const cull = this.cull;
+    if (cull) {
+      return x + width / 2 >= cull.left && x - width / 2 <= cull.right
+        && y + height / 2 >= cull.top && y - height / 2 <= cull.bottom;
+    }
     return x + width / 2 >= 0 && x - width / 2 <= WORLD_SIZE
       && y + height / 2 >= 0 && y - height / 2 <= WORLD_SIZE;
   }
@@ -679,11 +742,31 @@ export class StaticSceneBaker {
     }
   }
 
-  /** Every road at ground level. Bridge decks come after intersections. */
-  private renderRoads(ctx: CanvasRenderingContext2D, cityMap: CityMap, overview = false) {
-    const groundRoads = [...cityMap.roads].sort((a, b) => this.roadLayer(a) - this.roadLayer(b));
+  private prepareGeometry(cityMap: CityMap) {
+    if (this.geometryMap === cityMap) return;
     this.mouths = this.findRoadMouths(cityMap.roads);
     this.drivewayPoints = this.findDrivewayExtensions(cityMap);
+    this.geometryMap = cityMap;
+  }
+
+  private roadTouchesCull(road: RoadSegment) {
+    const cull = this.cull;
+    if (!cull) return true;
+    const reach = road.width / 2 + 60;
+    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+    for (const point of road.points) {
+      minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+    }
+    return maxX + reach >= cull.left && minX - reach <= cull.right
+      && maxY + reach >= cull.top && minY - reach <= cull.bottom;
+  }
+
+  /** Every road at ground level. Bridge decks come after intersections. */
+  private renderRoads(ctx: CanvasRenderingContext2D, cityMap: CityMap, overview = false) {
+    const allRoads = [...cityMap.roads].sort((a, b) => this.roadLayer(a) - this.roadLayer(b));
+    this.prepareGeometry(cityMap);
+    const groundRoads = this.cull ? allRoads.filter((road) => this.roadTouchesCull(road)) : allRoads;
 
     ctx.save();
     ctx.lineJoin = 'round';
@@ -710,7 +793,7 @@ export class StaticSceneBaker {
       layerRoads.forEach((road) => this.renderRoadMarkings(ctx, road, cityMap, overview));
       // Cuttings, portals and roof slabs go under the roads that pass over
       // the tunnels, which are laid next.
-      if (layer === 0) this.renderTunnelStructures(ctx, cityMap, groundRoads);
+      if (layer === 0) this.renderTunnelStructures(ctx, cityMap, allRoads);
     });
     ctx.restore();
   }
@@ -875,6 +958,8 @@ export class StaticSceneBaker {
       const wall = structure.width / 2 + GRADE_RAIL_OFFSET;
       const inside = this.outlineBetween(structure.samples, from, to, wall + 14);
       if (!inside) return;
+      if (this.cull && !inside.some((p) => this.isVisible(p.x, p.y, 0, 0))
+        && !this.polygonSpansCull(inside)) return;
       const centerline = structure.samples.filter((sample) => sample.s >= from && sample.s <= to);
       const bore: RoadSegment = { ...road, points: centerline.map(({ x, y }) => ({ x, y })) };
 
@@ -907,6 +992,16 @@ export class StaticSceneBaker {
       }
       ctx.restore();
     });
+  }
+
+  /** Bounding box of `polygon` overlaps the cull rectangle. */
+  private polygonSpansCull(polygon: Point[]) {
+    const cull = this.cull;
+    if (!cull) return true;
+    const xs = polygon.map((p) => p.x);
+    const ys = polygon.map((p) => p.y);
+    return Math.max(...xs) >= cull.left && Math.min(...xs) <= cull.right
+      && Math.max(...ys) >= cull.top && Math.min(...ys) <= cull.bottom;
   }
 
   /** Outline of the band `half` wide either side of the samples between `from` and `to`. */
@@ -1057,6 +1152,7 @@ export class StaticSceneBaker {
   private renderIntersections(ctx: CanvasRenderingContext2D, cityMap: CityMap, overview = false) {
     cityMap.intersections.forEach((inter) => {
       if (overview && inter.trafficControlled !== false) return;
+      if (!this.isVisible(inter.x, inter.y, inter.size + 400, inter.size + 400)) return;
       ctx.save();
       const half = inter.size / 2;
 
