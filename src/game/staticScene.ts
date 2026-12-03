@@ -1261,20 +1261,20 @@ export class StaticSceneBaker {
 
       // Paved yard base
       ctx.fillStyle = '#1e293b';
-      this.roundedRect(ctx, poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height, 16);
+      this.roundedRect(ctx, poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height, 2);
       ctx.fill();
 
       // Yard border
       ctx.strokeStyle = isTarget ? '#eab308' : poi.color;
       ctx.lineWidth = isTarget ? 4 : 2;
-      this.roundedRect(ctx, poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height, 16);
+      this.roundedRect(ctx, poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height, 2);
       ctx.stroke();
 
       // Parking bays
       ctx.strokeStyle = 'rgba(255,255,255,0.2)';
       ctx.lineWidth = 2;
       for (let px = poi.x - poi.width / 2 + 30; px < poi.x + poi.width / 2 - 30; px += 40) {
-        this.roundedRect(ctx, px, poi.y + poi.height / 2 - 50, 32, 45, 6);
+        this.roundedRect(ctx, px, poi.y + poi.height / 2 - 50, 32, 45, 1);
         ctx.stroke();
       }
 
@@ -1310,7 +1310,7 @@ export class StaticSceneBaker {
       ctx.save();
       const left = b.x - b.width / 2;
       const top = b.y - b.height / 2;
-      const wall = Math.min(14, b.width * 0.16, b.height * 0.16);
+      const wall = 1.5;
       const inset = Math.min(10, b.width * 0.2, b.height * 0.2);
 
       // Soft drop shadow
@@ -1326,14 +1326,14 @@ export class StaticSceneBaker {
 
       // Building Roof Top, lit from the top left
       ctx.fillStyle = b.roofColor;
-      this.roundedRect(ctx, left + inset, top + inset, b.width - inset * 2, b.height - inset * 2, Math.max(3, wall - 4));
+      this.roundedRect(ctx, left + inset, top + inset, b.width - inset * 2, b.height - inset * 2, 1);
       ctx.fill();
       const sheen = ctx.createLinearGradient(left, top, left, top + b.height);
       sheen.addColorStop(0, 'rgba(255, 255, 255, 0.13)');
       sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
       sheen.addColorStop(1, 'rgba(0, 0, 0, 0.16)');
       ctx.fillStyle = sheen;
-      this.roundedRect(ctx, left + inset, top + inset, b.width - inset * 2, b.height - inset * 2, Math.max(3, wall - 4));
+      this.roundedRect(ctx, left + inset, top + inset, b.width - inset * 2, b.height - inset * 2, 1);
       ctx.fill();
 
       // Neon Accent Border (as seen in screenshots!)
@@ -1346,7 +1346,7 @@ export class StaticSceneBaker {
 
       // Roof HVAC units
       ctx.fillStyle = '#0f172a';
-      this.roundedRect(ctx, b.x - 20, b.y - 20, 40, 40, 9);
+      this.roundedRect(ctx, b.x - 20, b.y - 20, 40, 40, 2);
       ctx.fill();
       ctx.strokeStyle = '#475569';
       ctx.lineWidth = 1;
