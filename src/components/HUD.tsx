@@ -260,54 +260,140 @@ export const HUD: React.FC<HUDProps> = ({
       {/* 1. TOP STATUS BAR — a single compact row; the minimap reserves space on the right */}
       <div id="hud-top-bar" className="relative w-full">
         {isTouchDevice ? (
-          <div className={`pointer-events-auto flex w-fit items-center ${PANEL}`}>
-                        <div className="flex items-center gap-1 px-1 py-1 shrink-0">
-              <button
-                id="btn-open-garage"
-                onClick={() => { setShowMenu(false); onOpenGarage(); }}
-                className={`${TOP_BTN} ${TOUCH_IDLE}`}
-                aria-label="Открыть гараж"
-              >
-                <Car className="h-4 w-4" aria-hidden="true" />
-                <span>Гараж</span>
-              </button>
-              <button
-                id="btn-open-missions"
-                onClick={() => { setShowMenu(false); onOpenMissions(); }}
-                className={`${TOP_BTN} ${TOUCH_IDLE}`}
-                aria-label="Открыть задания"
-              >
-                <Briefcase className="h-4 w-4" aria-hidden="true" />
-                <span>Задания</span>
-              </button>
-              <button
-                id="btn-open-multiplayer"
-                onClick={() => { setShowMenu(false); onOpenMultiplayer(); }}
-                className={`${TOP_BTN} ${TOUCH_IDLE} relative ${multiplayer ? '' : 'opacity-50'}`}
-                aria-label="Открыть чат"
-              >
-                <MessageSquare className="h-4 w-4" aria-hidden="true" />
-                <span>Чат{multiplayerStatus === 'connected' ? ` ${onlineCount + 1}` : ''}</span>
-                {unreadChat > 0 && (
-                  <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white animate-pulse">
-                    {unreadChat > 9 ? '9+' : unreadChat}
-                  </span>
-                )}
-              </button>
-              <button
-                id="btn-touch-menu"
-                onClick={() => setShowMenu((v) => !v)}
-                className={`${TOP_BTN} ${TOUCH_IDLE}`}
-                aria-label={showMenu ? 'Закрыть меню' : 'Открыть меню'}
-                aria-expanded={showMenu}
-              >
-                {showMenu ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-                <span>Меню</span>
-              </button>
+          <div className="flex flex-wrap items-center gap-1.5 pr-[134px]">
+            {/* Скорость и быстрые кнопки стоят в одном ряду с навигацией и уходят вниз
+                только когда места справа не хватает (узкий телефон). */}
+            <div className={`pointer-events-auto flex w-fit items-center ${PANEL}`}>
+                          <div className="flex items-center gap-1 px-1 py-1 shrink-0">
+                <button
+                  id="btn-open-garage"
+                  onClick={() => { setShowMenu(false); onOpenGarage(); }}
+                  className={`${TOP_BTN} ${TOUCH_IDLE}`}
+                  aria-label="Открыть гараж"
+                >
+                  <Car className="h-4 w-4" aria-hidden="true" />
+                  <span>Гараж</span>
+                </button>
+                <button
+                  id="btn-open-missions"
+                  onClick={() => { setShowMenu(false); onOpenMissions(); }}
+                  className={`${TOP_BTN} ${TOUCH_IDLE}`}
+                  aria-label="Открыть задания"
+                >
+                  <Briefcase className="h-4 w-4" aria-hidden="true" />
+                  <span>Задания</span>
+                </button>
+                <button
+                  id="btn-open-multiplayer"
+                  onClick={() => { setShowMenu(false); onOpenMultiplayer(); }}
+                  className={`${TOP_BTN} ${TOUCH_IDLE} relative ${multiplayer ? '' : 'opacity-50'}`}
+                  aria-label="Открыть чат"
+                >
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  <span>Чат{multiplayerStatus === 'connected' ? ` ${onlineCount + 1}` : ''}</span>
+                  {unreadChat > 0 && (
+                    <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white animate-pulse">
+                      {unreadChat > 9 ? '9+' : unreadChat}
+                    </span>
+                  )}
+                </button>
+                <button
+                  id="btn-touch-menu"
+                  onClick={() => setShowMenu((v) => !v)}
+                  className={`${TOP_BTN} ${TOUCH_IDLE}`}
+                  aria-label={showMenu ? 'Закрыть меню' : 'Открыть меню'}
+                  aria-expanded={showMenu}
+                >
+                  {showMenu ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+                  <span>Меню</span>
+                </button>
+              </div>
+            </div>
+            <div id="hud-touch-readout" className="contents">
+              <div className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap px-2.5 py-1 font-mono tabular-nums ${PANEL}`}>
+                <span className="text-base font-bold text-white">{speedKmH}</span>
+                <span className="text-[10px] text-slate-500">км/ч</span>
+                <span className="h-3 w-px bg-slate-700 mx-0.5" />
+                <span className="text-xs font-bold text-slate-200">{gear}</span>
+                <span className="h-3 w-px bg-slate-700 mx-0.5" />
+                <span className={`text-xs font-bold ${condition > 60 ? 'text-emerald-400' : condition > 30 ? 'text-amber-400' : 'text-rose-500'}`}>
+                  {condition}%
+                </span>
+                <span className="h-3 w-px bg-slate-700 mx-0.5" />
+                {economy && <span className="text-[11px] font-bold text-emerald-300">{formatRubles(playerChar.money)}</span>}
+                {economy && <span className="text-[11px] font-bold text-slate-200" title="Репутация">★{Math.round(playerChar.reputation)}</span>}
+                {showFps && <span className="text-[10px] text-slate-500">{fps}</span>}
+              </div>
+
+              {inVehicle && (
+                <div id="hud-touch-vehicle-actions" className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1">
+                  <button
+                    id="btn-turn-left"
+                    onClick={() => onToggleTurnSignal('left')}
+                    className={`${QUICK_BTN} ${
+                      playerVehicle?.turnSignal === 'left'
+                        ? SIGNAL_ON
+                        : TOUCH_IDLE
+                    }`}
+                    aria-label="Левый поворотник"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    <span>Лево</span>
+                  </button>
+                  <button
+                    id="btn-turn-right"
+                    onClick={() => onToggleTurnSignal('right')}
+                    className={`${QUICK_BTN} ${
+                      playerVehicle?.turnSignal === 'right'
+                        ? SIGNAL_ON
+                        : TOUCH_IDLE
+                    }`}
+                    aria-label="Правый поворотник"
+                  >
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    <span>Право</span>
+                  </button>
+                  <button
+                    id="btn-hazard-lights"
+                    onClick={() => onToggleTurnSignal('hazard')}
+                    className={`${QUICK_BTN} ${
+                      playerVehicle?.turnSignal === 'hazard'
+                        ? 'hazard-active bg-red-950 text-red-100 border-red-400'
+                        : TOUCH_IDLE
+                    }`}
+                    aria-label="Аварийка"
+                  >
+                    <TriangleAlert className="h-4 w-4" aria-hidden="true" />
+                    <span>Авария</span>
+                  </button>
+                  <button
+                    id="btn-toggle-headlights"
+                    onClick={onToggleHeadlights}
+                    className={`${QUICK_BTN} ${
+                      headlightTone(playerVehicle?.headlights) ?? TOUCH_IDLE
+                    }`}
+                    aria-label={`Фары: ${headlightLabel(playerVehicle?.headlights)}`}
+                  >
+                    <BeamIcon mode={playerVehicle?.headlights ?? 0} className="h-4 w-4" />
+                    <span>{playerVehicle?.headlights === 2 ? 'Дальний' : playerVehicle?.headlights === 1 ? 'Ближний' : 'Фары'}</span>
+                  </button>
+                  <button
+                    id="btn-repair-car"
+                    onClick={onRepairVehicle}
+                    disabled={repairDisabled}
+                    className={`${QUICK_BTN} ${TOUCH_IDLE} disabled:opacity-40`}
+                    aria-label={`Ремонт авто. ${repairTitle}`}
+                  >
+                    <Wrench className="h-4 w-4" aria-hidden="true" />
+                    <span>{repairPrice > 0 ? formatRubles(repairPrice) : 'Ремонт'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
         <div className="flex items-start justify-between gap-2 pr-[126px]">
+          <div className="flex min-w-0 items-start gap-2">
           {/* Where you are. The counters are diagnostics, so they follow the FPS setting. */}
           <div className={`${TOOL_GROUP} min-w-0 flex-col !items-start justify-center px-3`}>
             <span id="hud-street-name" title={streetName} className="max-w-full truncate font-display text-sm font-semibold leading-tight text-white">
@@ -324,6 +410,14 @@ export const HUD: React.FC<HUDProps> = ({
                 </span>
               </span>
             )}
+          </div>
+          {/* Деньги и репутация только в Карьере; в Песочнице кошелька нет. */}
+          {economy && (
+            <div id="hud-wallet" className={`${TOOL_GROUP} shrink-0 gap-3 px-3 font-mono text-sm font-bold tabular-nums`} title="Баланс и репутация">
+              <span className="text-emerald-300">{formatRubles(playerChar.money)}</span>
+              <span className="text-amber-300">★{Math.round(playerChar.reputation)}</span>
+            </div>
+          )}
           </div>
 
           <div className="flex shrink-0 items-start gap-2">
@@ -487,94 +581,6 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         )}
       </div>
-
-      {/* Touch: speed/gear/condition chip plus the vehicle quick actions
-          (lights, turn signals, hazard, repair). They stay on screen with
-          a label under each icon: hiding them in the menu meant nobody
-          found them. The row wraps under the chip on narrow screens. */}
-      {isTouchDevice && (
-        <div id="hud-touch-readout" className="pointer-events-none flex flex-wrap items-center gap-1.5 pr-[134px]">
-          <div className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap px-2.5 py-1 font-mono tabular-nums ${PANEL}`}>
-            <span className="text-base font-bold text-white">{speedKmH}</span>
-            <span className="text-[10px] text-slate-500">км/ч</span>
-            <span className="h-3 w-px bg-slate-700 mx-0.5" />
-            <span className="text-xs font-bold text-slate-200">{gear}</span>
-            <span className="h-3 w-px bg-slate-700 mx-0.5" />
-            <span className={`text-xs font-bold ${condition > 60 ? 'text-emerald-400' : condition > 30 ? 'text-amber-400' : 'text-rose-500'}`}>
-              {condition}%
-            </span>
-            <span className="h-3 w-px bg-slate-700 mx-0.5" />
-            {economy && <span className="text-[11px] font-bold text-emerald-300">{formatRubles(playerChar.money)}</span>}
-            {economy && <span className="text-[11px] font-bold text-slate-200" title="Репутация">★{Math.round(playerChar.reputation)}</span>}
-            {showFps && <span className="text-[10px] text-slate-500">{fps}</span>}
-          </div>
-
-          {inVehicle && (
-            <div id="hud-touch-vehicle-actions" className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1">
-              <button
-                id="btn-turn-left"
-                onClick={() => onToggleTurnSignal('left')}
-                className={`${QUICK_BTN} ${
-                  playerVehicle?.turnSignal === 'left'
-                    ? SIGNAL_ON
-                    : TOUCH_IDLE
-                }`}
-                aria-label="Левый поворотник"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Лево</span>
-              </button>
-              <button
-                id="btn-turn-right"
-                onClick={() => onToggleTurnSignal('right')}
-                className={`${QUICK_BTN} ${
-                  playerVehicle?.turnSignal === 'right'
-                    ? SIGNAL_ON
-                    : TOUCH_IDLE
-                }`}
-                aria-label="Правый поворотник"
-              >
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                <span>Право</span>
-              </button>
-              <button
-                id="btn-hazard-lights"
-                onClick={() => onToggleTurnSignal('hazard')}
-                className={`${QUICK_BTN} ${
-                  playerVehicle?.turnSignal === 'hazard'
-                    ? 'hazard-active bg-red-950 text-red-100 border-red-400'
-                    : TOUCH_IDLE
-                }`}
-                aria-label="Аварийка"
-              >
-                <TriangleAlert className="h-4 w-4" aria-hidden="true" />
-                <span>Авария</span>
-              </button>
-              <button
-                id="btn-toggle-headlights"
-                onClick={onToggleHeadlights}
-                className={`${QUICK_BTN} ${
-                  headlightTone(playerVehicle?.headlights) ?? TOUCH_IDLE
-                }`}
-                aria-label={`Фары: ${headlightLabel(playerVehicle?.headlights)}`}
-              >
-                <BeamIcon mode={playerVehicle?.headlights ?? 0} className="h-4 w-4" />
-                <span>{playerVehicle?.headlights === 2 ? 'Дальний' : playerVehicle?.headlights === 1 ? 'Ближний' : 'Фары'}</span>
-              </button>
-              <button
-                id="btn-repair-car"
-                onClick={onRepairVehicle}
-                disabled={repairDisabled}
-                className={`${QUICK_BTN} ${TOUCH_IDLE} disabled:opacity-40`}
-                aria-label={`Ремонт авто. ${repairTitle}`}
-              >
-                <Wrench className="h-4 w-4" aria-hidden="true" />
-                <span>{repairPrice > 0 ? formatRubles(repairPrice) : 'Ремонт'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* 2. MIDDLE AREA (Active Mission HUD Overlay) */}
       {activeMission && (
