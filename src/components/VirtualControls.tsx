@@ -15,6 +15,8 @@ interface VirtualControlsProps {
   onSteerChange: (value: number | null) => void;
   /** On-foot movement: x/y in -1..1 (screen axes), null when released. */
   onMoveChange: (value: { x: number; y: number } | null) => void;
+  /** Стик направления в машине: куда повернул палец, туда машина доворачивает. */
+  onHeadingChange: (value: { x: number; y: number } | null) => void;
   keyboardSteer: number;
   /** Touch device: floating steering zone + pedals. Desktop gets just the wheel. */
   showPedals: boolean;
@@ -81,14 +83,16 @@ function useUiScale() {
 }
 
 const LAYOUT_KEY = 'kamaz.touchLayout';
-const HINT_KEY = 'kamaz.touchHintSeen.v4';
+const HINT_KEY = 'kamaz.touchHintSeen.v5';
 
 interface TouchLayout {
   lefty: boolean;
   scale: number;
+  /** Стик задаёт направление движения (true) или только руль влево/вправо (false). */
+  heading: boolean;
 }
 
-const DEFAULT_LAYOUT: TouchLayout = { lefty: false, scale: 1 };
+const DEFAULT_LAYOUT: TouchLayout = { lefty: false, scale: 1, heading: true };
 const SCALES = [0.85, 1, 1.15];
 
 function loadLayout(): TouchLayout {
@@ -99,6 +103,7 @@ function loadLayout(): TouchLayout {
     return {
       lefty: parsed?.lefty === true,
       scale: SCALES.includes(parsed?.scale) ? parsed.scale : 1,
+      heading: parsed?.heading !== false,
     };
   } catch {
     return DEFAULT_LAYOUT;
@@ -144,10 +149,13 @@ const SteeringStick: React.FC<{
   floating: boolean;
   lefty: boolean;
   uiScale: number;
-}> = ({ onChange, mode, onMove, keyboardSteer, floating, lefty, uiScale }) => {
+  /** Стик направления в машине: тот же свободный 2D-стик, но крупнее, чем при ходьбе. */
+  heading?: boolean;
+}> = ({ onChange, mode, onMove, keyboardSteer, floating, lefty, uiScale, heading = false }) => {
   const joystick = floating && mode === 'steer';
-  const size = (joystick ? JOY_BASE_SIZE : WHEEL_SIZE) * uiScale;
-  const radius = (joystick ? JOY_RADIUS : STICK_RADIUS) * uiScale;
+  const large = joystick || (floating && heading);
+  const size = (large ? JOY_BASE_SIZE : WHEEL_SIZE) * uiScale;
+  const radius = (large ? JOY_RADIUS : STICK_RADIUS) * uiScale;
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
   const originClientX = useRef(0);
@@ -450,6 +458,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
   onInput,
   onSteerChange,
   onMoveChange,
+  onHeadingChange,
   keyboardSteer,
   showPedals,
   inVehicle,
@@ -574,9 +583,10 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           it lives outside the bottom bar that only wraps the pedals. */}
       {showPedals && (
         <SteeringStick
-          key={inVehicle ? 'steer' : 'move'}
-          mode={inVehicle ? 'steer' : 'move'}
-          onMove={onMoveChange}
+          key={inVehicle ? (layout.heading ? 'heading' : 'steer') : 'move'}
+          mode={inVehicle && !layout.heading ? 'steer' : 'move'}
+          heading={inVehicle && layout.heading}
+          onMove={inVehicle && layout.heading ? onHeadingChange : onMoveChange}
           onChange={onSteerChange}
           keyboardSteer={keyboardSteer}
           floating
@@ -752,6 +762,16 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
               {layout.lefty ? 'вкл' : 'выкл'}
             </span>
           </button>
+          <button
+            id="vctrl-heading"
+            onClick={() => updateLayout({ heading: !layout.heading })}
+            className="flex min-h-11 w-full items-center justify-between rounded-lg bg-slate-800 px-3"
+          >
+            <span>Стик: куда ехать</span>
+            <span className={layout.heading ? 'font-bold text-emerald-400' : 'text-slate-400'}>
+              {layout.heading ? 'вкл' : 'руль'}
+            </span>
+          </button>
           <div className="flex items-center gap-1.5">
             <span className="shrink-0 pr-1 text-slate-400">Размер</span>
             {SCALES.map((s) => (
@@ -781,11 +801,11 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           id="vctrl-hint"
           className="pointer-events-none absolute left-1/2 top-1/3 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-cyan-500/50 bg-slate-950/90 p-3 text-center text-xs leading-relaxed text-slate-200 shadow-2xl"
         >
-          <b className="text-cyan-300">Слева</b> — коснитесь и ведите палец вбок: руль (пешком — джойстик в любую сторону). <b className="text-emerald-300">Справа</b> — газ.
+          <b className="text-cyan-300">Слева</b> — коснитесь и ведите палец в любую сторону: куда повернули, туда машина и доворачивает (пешком — туда и идёте). <b className="text-emerald-300">Справа</b> — газ.
           <br />
           <b className="text-amber-300">R</b> — задний ход (газ едет назад), нажмите ещё раз, чтобы вернуть вперёд. <b className="text-emerald-300">AUTO</b> — газ включён сам.
           <br />
-          Сверху: поворотники, аварийка, фары и платный ремонт (цена по повреждениям). Звук, зум и настройки управления — в меню <b className="text-cyan-300">≡</b>.
+          Сверху: поворотники, аварийка, фары и платный ремонт (цена по повреждениям). Звук, зум и настройки управления (там же можно вернуть обычный руль) — в меню <b className="text-cyan-300">≡</b>.
         </div>
       )}
     </div>

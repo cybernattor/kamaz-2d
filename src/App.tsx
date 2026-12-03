@@ -28,6 +28,9 @@ import { GarageModal } from './components/GarageModal';
 import { MissionsModal } from './components/MissionsModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { useConnectionHint } from './network/useConnectionHint';
+import { headingSteer } from './game/headingSteer';
+import { lockLandscape, needsLandscape } from './game/orientation';
+import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { ChatOverlay } from './components/ChatOverlay';
 import { FullMapModal } from './components/FullMapModal';
 import { PauseMenu } from './components/PauseMenu';
@@ -93,6 +96,27 @@ function useIsTouchDevice() {
   return isTouch;
 }
 
+/** Портрет это или нет: пересчитывается при повороте и смене размера окна. */
+function useAskToRotate(isTouch: boolean) {
+  const read = () => typeof window !== 'undefined'
+    && needsLandscape({ touch: isTouch, width: window.innerWidth, height: window.innerHeight });
+  const [ask, setAsk] = useState(read);
+
+  useEffect(() => {
+    const update = () => setAsk(read());
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTouch]);
+
+  return ask;
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const preferencesRef = useLazyRef<UserPreferences>(loadUserPreferences);
@@ -146,6 +170,7 @@ export default function App() {
 
   const [inVehicle, setInVehicle] = useState<boolean>(true);
   const isTouchDevice = useIsTouchDevice();
+  const askToRotate = useAskToRotate(isTouchDevice);
   const inVehicleStateRef = useRef<boolean>(true);
 
   // Start screen: the game keeps simulating behind it (nice moving-city
@@ -170,6 +195,8 @@ export default function App() {
   // wheel isn't being touched (steering then falls back to the A/D keys).
   const steerAxisRef = useRef<number | null>(null);
   const moveAxisRef = useRef<{ x: number; y: number } | null>(null);
+  // Стик «куда ехать» (экранные оси); пока он выведен из мёртвой зоны, руль считается по нему.
+  const headingAxisRef = useRef<{ x: number; y: number } | null>(null);
   const [keyboardSteer, setKeyboardSteer] = useState(0);
 
   // UI Reactive States (for HUD & Modals)
@@ -414,6 +441,7 @@ export default function App() {
       keysRef.current = {};
       steerAxisRef.current = null;
       moveAxisRef.current = null;
+      headingAxisRef.current = null;
       setKeyboardSteer(0);
       playerVehicleRef.current.isHonking = false;
       sound.stopHorn();
@@ -776,7 +804,13 @@ export default function App() {
             steerLeft: Boolean(keys['KeyA'] || keys['ArrowLeft']),
             steerRight: Boolean(keys['KeyD'] || keys['ArrowRight']),
             handbrake: Boolean(keys['ShiftLeft'] || keys['ShiftRight']),
-            steerAxis: steerAxisRef.current,
+            steerAxis: headingAxisRef.current && (headingAxisRef.current.x !== 0 || headingAxisRef.current.y !== 0)
+              ? headingSteer(
+                Math.atan2(headingAxisRef.current.y, headingAxisRef.current.x),
+                v.angle,
+                pedals.reverse || v.speed < -0.6,
+              )
+              : steerAxisRef.current,
           },
           delta,
           cityMapRef.current.surfaceAt(v.x, v.y, v.gradeLevel)
@@ -1172,6 +1206,10 @@ export default function App() {
     moveAxisRef.current = value;
   };
 
+  const handleVirtualHeading = (value: { x: number; y: number } | null) => {
+    headingAxisRef.current = value;
+  };
+
   // Tabs on the fullscreen menus (Esc menu, map) switch between pages.
   // Locked tabs are disabled in the tab bar itself; the guard is a backstop.
   const openMenuTab = (tab: MenuTab) => {
@@ -1229,9 +1267,13 @@ export default function App() {
             sound.init();
             gameModeRef.current = gameMode;
             setGameStarted(true);
+            // Телефону сразу пробуем закрепить горизонталь (жест «Играть» это разрешает).
+            if (isTouchDevice) void lockLandscape(document, screen);
           }}
         />
       )}
+
+      {isTouchDevice && askToRotate && gameStarted && <RotateDeviceOverlay />}
 
       {/* Primary Game HUD (Exact match to screenshots) */}
       <HUD
@@ -1297,6 +1339,7 @@ export default function App() {
           onInput={handleVirtualInput}
           onSteerChange={handleVirtualSteer}
           onMoveChange={handleVirtualMove}
+          onHeadingChange={handleVirtualHeading}
           keyboardSteer={keyboardSteer}
           showPedals={isTouchDevice}
           inVehicle={inVehicle}
