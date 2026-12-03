@@ -29,6 +29,8 @@ import {
 import { Minimap } from './Minimap';
 import { NetworkFeed, FeedEvent } from './NetworkFeed';
 import { OnlinePanel } from './OnlinePanel';
+import { ConnectionHintBanner } from './ConnectionHintBanner';
+import type { ConnectionHint } from '../network/connectionHint';
 import { CityMap } from '../game/cityMap';
 import { formatRubles, repairCost } from '../game/repair';
 import { CHIP_BTN, CHIP_IDLE, PANEL, TOOL_BTN, TOOL_GROUP, TOOL_KEY, TOOL_LABEL } from './ui';
@@ -71,6 +73,8 @@ interface HUDProps {
   /** On foot with a car in reach: otherwise the enter button is hidden. */
   canEnterVehicle: boolean;
   multiplayerStatus: 'disconnected' | 'connecting' | 'connected';
+  /** Пояснение, если сервер долго не отвечает (просыпается или недоступен). */
+  connectionHint: ConnectionHint;
   onlineCount: number;
   isTouchDevice: boolean;
   feedEvents: FeedEvent[];
@@ -177,6 +181,7 @@ export const HUD: React.FC<HUDProps> = ({
   onToggleEnterExitVehicle,
   canEnterVehicle,
   multiplayerStatus,
+  connectionHint,
   onlineCount,
   isTouchDevice,
   feedEvents,
@@ -602,6 +607,7 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Radio feed: chat lines + join/leave, directly above the controls
           legend so it never overlaps it or the minimap regardless of screen size */}
       <div className={`pointer-events-none mt-auto mb-1 w-full flex flex-col gap-1.5 ${isTouchDevice ? 'pb-28' : ''}`}>
+        {multiplayer && <ConnectionHintBanner hint={connectionHint} />}
         {chatSlot ?? <NetworkFeed events={feedEvents} />}
         {/* Touch layouts keep the bottom strip free for the wheel/pedals;
             they use the top-bar chat button instead. */}
