@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Gauge, Moon, Play, SlidersHorizontal, Sun, Volume2, VolumeX } from 'lucide-react';
+import { Gauge, LogOut, Moon, Play, SlidersHorizontal, Sun, Volume2, VolumeX } from 'lucide-react';
 import { MenuTab, MenuTabBar } from './MenuTabBar';
 import { KeyHints } from './MenuPage';
 
@@ -23,6 +23,8 @@ interface PauseMenuProps {
   onOpenControlSettings: () => void;
   onSelectTab: (tab: MenuTab) => void;
   onClose: () => void;
+  /** Back to the start screen (mode choice); the sandbox room is left. */
+  onExitToMenu: () => void;
 }
 
 const ROW = 'flex w-full items-center gap-3 border-l-2 px-4 py-3 text-left text-sm font-bold uppercase tracking-widest transition-colors';
@@ -30,7 +32,7 @@ const ROW_IDLE = 'border-transparent text-slate-300 hover:border-cyan-400 hover:
 
 export const PauseMenu: React.FC<PauseMenuProps> = ({
   modeTitle, paused, economy, multiplayer, isMuted, volume, showFps, isNight,
-  onToggleMute, onVolumeChange, onToggleFps, onToggleDayNight, onOpenControlSettings, onSelectTab, onClose,
+  onToggleMute, onVolumeChange, onToggleFps, onToggleDayNight, onOpenControlSettings, onSelectTab, onClose, onExitToMenu,
 }) => {
   const resumeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { resumeRef.current?.focus(); }, []);
@@ -103,6 +105,11 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                 className="w-28 accent-cyan-400"
               />
             </div>
+            <button id="btn-pause-exit" onClick={onExitToMenu} className={`${ROW} ${ROW_IDLE} mt-3 hover:border-rose-400`}>
+              <LogOut className="h-4 w-4" />
+              <span className="flex-1 whitespace-nowrap">В главное меню</span>
+              {multiplayer && <span className="text-xs text-slate-400">выход из комнаты</span>}
+            </button>
           </div>
         </div>
       </div>
