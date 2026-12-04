@@ -45,6 +45,13 @@ anti-cheat one. `GET /api/health` and `GET /api/rooms` expose room status.
 
 ## Deployment
 
+The frontend is built and published to GitHub Pages by `.github/workflows/pages.yml`
+on every push to `main`. The repository variable `BACKEND_URL` (Settings → Secrets and
+variables → Actions → **Variables**, e.g. `https://sandbox-rp.onrender.com`) tells the
+build where the multiplayer server lives; the server must list the page in
+`ALLOWED_ORIGINS`. Career mode is offline and needs no server. The free Render plan
+sleeps when idle, so the first connection after a pause can take up to a minute.
+
 `render.yaml` describes a free Render web service. The build installs
 dev dependencies too (`npm ci --include=dev`) because the build needs Vite,
 Tailwind, esbuild and TypeScript.
