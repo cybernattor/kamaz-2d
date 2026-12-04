@@ -1220,7 +1220,7 @@ export class StaticSceneBaker {
       }
 
       // Yellow tactile sidewalk corner pads (matching screenshots!)
-      ctx.fillStyle = '#eab308';
+      ctx.fillStyle = '#a8892f';
       ctx.fillRect(inter.x - half - 22, inter.y - half - 22, 18, 18);
       ctx.fillRect(inter.x + half + 4, inter.y - half - 22, 18, 18);
       ctx.fillRect(inter.x - half - 22, inter.y + half + 4, 18, 18);
@@ -1261,18 +1261,21 @@ export class StaticSceneBaker {
 
       // Paved yard base
       ctx.fillStyle = '#1e293b';
-      ctx.fillRect(poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height);
+      this.roundedRect(ctx, poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height, 2);
+      ctx.fill();
 
       // Yard border
       ctx.strokeStyle = isTarget ? '#eab308' : poi.color;
       ctx.lineWidth = isTarget ? 4 : 2;
-      ctx.strokeRect(poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height);
+      this.roundedRect(ctx, poi.x - poi.width / 2, poi.y - poi.height / 2, poi.width, poi.height, 2);
+      ctx.stroke();
 
       // Parking bays
       ctx.strokeStyle = 'rgba(255,255,255,0.2)';
       ctx.lineWidth = 2;
       for (let px = poi.x - poi.width / 2 + 30; px < poi.x + poi.width / 2 - 30; px += 40) {
-        ctx.strokeRect(px, poi.y + poi.height / 2 - 50, 32, 45);
+        this.roundedRect(ctx, px, poi.y + poi.height / 2 - 50, 32, 45, 1);
+        ctx.stroke();
       }
 
       // POI Nameplate
@@ -1289,44 +1292,73 @@ export class StaticSceneBaker {
     });
   }
 
+  /** Rounded-rectangle path (arcTo, so it works in every browser the game supports). */
+  private roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius: number) {
+    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
   private renderBuildings(ctx: CanvasRenderingContext2D, buildings: Building[]) {
     buildings.forEach((b) => {
       if (!this.isVisible(b.x, b.y, b.width, b.height)) return;
       ctx.save();
-      // Drop Shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-      ctx.fillRect(b.x - b.width / 2 + 8, b.y - b.height / 2 + 8, b.width, b.height);
+      const left = b.x - b.width / 2;
+      const top = b.y - b.height / 2;
+      const wall = 1.5;
+      const inset = Math.min(10, b.width * 0.2, b.height * 0.2);
 
-      // Building Wall Base
+      // Soft drop shadow
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetX = 5;
+      ctx.shadowOffsetY = 6;
       ctx.fillStyle = b.color;
-      ctx.fillRect(b.x - b.width / 2, b.y - b.height / 2, b.width, b.height);
+      this.roundedRect(ctx, left, top, b.width, b.height, wall);
+      ctx.fill();
+      ctx.restore();
 
-      // Building Roof Top
+      // Building Roof Top, lit from the top left
       ctx.fillStyle = b.roofColor;
-      ctx.fillRect(
-        b.x - b.width / 2 + 10,
-        b.y - b.height / 2 + 10,
-        b.width - 20,
-        b.height - 20
-      );
+      this.roundedRect(ctx, left + inset, top + inset, b.width - inset * 2, b.height - inset * 2, 1);
+      ctx.fill();
+      const sheen = ctx.createLinearGradient(left, top, left, top + b.height);
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.13)');
+      sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+      sheen.addColorStop(1, 'rgba(0, 0, 0, 0.16)');
+      ctx.fillStyle = sheen;
+      this.roundedRect(ctx, left + inset, top + inset, b.width - inset * 2, b.height - inset * 2, 1);
+      ctx.fill();
 
       // Neon Accent Border (as seen in screenshots!)
       if (b.neonBorderColor) {
+        // Signage trim, not a light tube: at full strength the coloured
+        // borders were the loudest thing on screen.
+        ctx.globalAlpha = 0.55;
         ctx.strokeStyle = b.neonBorderColor;
-        ctx.lineWidth = 2.5;
-        ctx.strokeRect(
-          b.x - b.width / 2 + 2,
-          b.y - b.height / 2 + 2,
-          b.width - 4,
-          b.height - 4
-        );
+        ctx.lineWidth = 2;
+        this.roundedRect(ctx, left + 2, top + 2, b.width - 4, b.height - 4, wall);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       }
 
       // Roof HVAC units
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(b.x - 20, b.y - 20, 40, 40);
+      this.roundedRect(ctx, b.x - 20, b.y - 20, 40, 40, 2);
+      ctx.fill();
       ctx.strokeStyle = '#475569';
-      ctx.strokeRect(b.x - 20, b.y - 20, 40, 40);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 11, 0, Math.PI * 2);
+      ctx.strokeStyle = '#334155';
+      ctx.stroke();
 
       ctx.restore();
     });
