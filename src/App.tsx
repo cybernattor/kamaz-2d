@@ -303,6 +303,24 @@ export default function App() {
     });
   }, [isMuted, volume, zoom, isNight, showFps, playerName, mpRoomId]);
 
+  // Back to the start screen. The multiplayer effect below depends on
+  // gameStarted, so the sandbox room is left by its cleanup. Career money
+  // stays in memory (it is not saved anywhere yet), so nothing is lost until
+  // the tab is closed.
+  const exitToMainMenu = useCallback(() => {
+    setShowPauseMenu(false);
+    setShowFullMap(false);
+    setShowGarage(false);
+    setShowMissions(false);
+    setShowMultiplayer(false);
+    setShowChat(false);
+    setShowControlSettings(false);
+    // The world keeps simulating behind the start screen: don't leave the
+    // player's car rolling into traffic.
+    playerVehicleRef.current.speed = 0;
+    setGameStarted(false);
+  }, []);
+
   // Initialize Multiplayer Client — deferred until Play is pressed, so
   // sitting on the start screen doesn't spawn the player into the room for
   // everyone else to see standing still.
@@ -1438,6 +1456,7 @@ export default function App() {
           onOpenControlSettings={() => { setShowPauseMenu(false); setShowControlSettings(true); }}
           onSelectTab={openMenuTab}
           onClose={() => setShowPauseMenu(false)}
+          onExitToMenu={exitToMainMenu}
         />
       )}
     </div>
