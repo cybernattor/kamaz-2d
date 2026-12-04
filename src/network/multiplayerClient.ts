@@ -438,6 +438,17 @@ export class MultiplayerClient {
     isSiren: boolean;
     speechText?: string;
   }) {
+    // Запоминаем, где игрок сейчас, даже пока сокет оборван: после реконнекта
+    // join просит эту точку, а не исходный спавн (иначе после сна сервера
+    // или сворачивания вкладки машину выбрасывает в депо).
+    this.spawnRequest = {
+      x: state.x,
+      y: state.y,
+      angle: state.angle,
+      vehicleType: state.vehicleType,
+      vehicleColor: state.vehicleColor,
+    };
+
     if (this.status !== 'connected' || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return;
     }
