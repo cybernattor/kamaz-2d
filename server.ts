@@ -575,7 +575,9 @@ async function startServer() {
       }
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code, reason) => {
+      // Причина разрыва нужна для разбора «меня выкидывает»: кто закрыл и когда.
+      console.log(`ws close: code=${code} reason="${reason.toString()}" player=${state.playerId || '-'} room=${state.roomId || '-'}`);
       connections.delete(ws);
       removePlayer(ws, state.roomId, state.playerId);
     });
@@ -663,6 +665,7 @@ async function startServer() {
   setInterval(() => {
     for (const [ws, connectionState] of connections) {
       if (!connectionState.isAlive) {
+        console.log(`ws heartbeat timeout: нет pong, player=${connectionState.playerId || '-'}`);
         connections.delete(ws);
         removePlayer(ws, connectionState.roomId, connectionState.playerId);
         ws.terminate();
@@ -687,6 +690,7 @@ async function startServer() {
           // rejoin ("already joined") and its updates are silently dropped.
           const stale = Array.from(connections).find(([, connectionState]) => connectionState.playerId === pId);
           if (stale) {
+            console.log(`ws inactive: нет update ${Math.round((now - p.lastUpdate) / 1000)} с, player=${pId}`);
             connections.delete(stale[0]);
             removePlayer(stale[0], stale[1].roomId, pId);
             stale[0].close(4000, 'inactive');

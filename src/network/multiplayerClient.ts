@@ -168,8 +168,9 @@ export class MultiplayerClient {
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (this.ws !== socket) return;
+        console.info(`WebSocket закрыт: code=${event.code} reason="${event.reason}" clean=${event.wasClean}`);
         this.ws = null;
         this.remotePlayers.clear();
         this.buffers.clear();
